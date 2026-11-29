@@ -7,9 +7,13 @@ produce the same results:
 
     low = build_low_timeline(csv_path, decode)
     rules = load_rules(rule_source)
-    merged = detect(low, rules)            # one event per matching log line
+    merged = detect(low, rules)            # one event per log line
     grouped = reconstruct(merged)          # adjacent events with the same type
     write_timeline(merged, "x.json")       # or .csv; grouped=True for grouped
+
+Every log line is in the detection output: a line no rule matched gets
+type "unrecognized" (treated as benign) and "-" in the other analysis
+fields, and takes part in event reconstruction like any other type.
 
 timeline_rows() gives the same records as the JSON output, and
 undetected_rows() gives every log line in that format with "-" in the
@@ -42,6 +46,9 @@ GROUPED_FIELDS = FIELDS + ["count", "ids"]
 # Fields filled by the analysis; "-" before any analysis was run
 ANALYSIS_FIELDS = ["type_candidate", "type", "description", "category", "keys"]
 NOT_ANALYZED = "-"
+# Type of a log line that no rule matched (after detection); its other analysis
+# fields stay NOT_ANALYZED
+UNRECOGNIZED = "unrecognized"
 
 Log = Callable[[str], None]
 Progress = Callable[[int, int, str], None]
@@ -101,8 +108,9 @@ def load_rules(rule_source: str, log: Log = _quiet) -> List[Rule]:
 
 def detect(low_timeline: LowLevelTimeline, rules: List[Rule], log: Log = _quiet,
            progress: Optional[Progress] = None) -> Optional[HighLevelTimeline]:
-    """Run every rule; returns the merged timeline (one event per log line),
-    or None when no rule matched (the CLI then writes no output file)."""
+    """Run every rule; returns the merged timeline with one event per log line:
+    the lines matched by rules, and every other line as an "unrecognized" event.
+    None only when the log has no lines (the CLI then writes no output file)."""
     high_timelines = []
     total = 0
     for i, rule in enumerate(rules, 1):
@@ -123,9 +131,43 @@ def detect(low_timeline: LowLevelTimeline, rules: List[Rule], log: Log = _quiet,
             took = _duration((datetime.now() - start).total_seconds())
             log(f"  ✗ Error processing rule in {took}: {str(e)}")
     log(f"  ✓ Total events found: {total}")
-    if not high_timelines:
+    unrecognized = unrecognized_timeline(low_timeline, high_timelines)
+    log(f"  ✓ Log lines matched by no rule (type {UNRECOGNIZED}): {len(unrecognized.events)}")
+    if not low_timeline.events:
         return None
-    return MergeHighLevelTimeline(high_timelines).merge()
+    # Last in the list: on equal timestamps the detected lines keep their order and
+    # come first, so the output without the unrecognized lines is unchanged
+    return MergeHighLevelTimeline(high_timelines + [unrecognized]).merge()
+
+
+def unrecognized_timeline(low_timeline: LowLevelTimeline,
+                          high_timelines: List[HighLevelTimeline]) -> HighLevelTimeline:
+    """An "unrecognized" event for every log line no rule matched (CSV order)."""
+    matched = {event.id for timeline in high_timelines for event in timeline.events}
+    timeline = HighLevelTimeline()
+    for low in low_timeline.events:
+        if low.id in matched:
+            continue
+        event = HighLevelEvent()
+        event.id = low.id
+        event.evidence_message = low.evidence
+        event.plugin = low.plugin
+        event.files = low.path
+        event.add_time(low.date_time_min)
+        event.type = UNRECOGNIZED
+        event.type_candidate = NOT_ANALYZED
+        event.description = NOT_ANALYZED
+        event.category = NOT_ANALYZED
+        event.keys = NOT_ANALYZED
+        timeline.add_event(event)
+    return timeline
+
+
+def detected_count(rows) -> int:
+    """Lines matched by a rule (not "unrecognized"), from rows or events."""
+    items = rows.values() if isinstance(rows, dict) else rows
+    return sum(1 for r in items
+               if (r.get("type") if isinstance(r, dict) else r.type) != UNRECOGNIZED)
 
 
 def reconstruct(merged: HighLevelTimeline) -> HighLevelTimeline:

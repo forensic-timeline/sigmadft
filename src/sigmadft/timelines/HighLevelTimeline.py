@@ -140,6 +140,11 @@ class MergeHighLevelTimeline:
                 enumerate(group),
                 key=lambda item: (LEVEL_RANK.get(item[1].rule_level, 0), -item[0]),
             )[1]
+            # An "unrecognized" line (no rule, see pipeline.unrecognized_timeline)
+            # keeps its "-" type_candidate
+            if primary.rule_file is None:
+                merged.append(primary)
+                continue
             primary.type_candidate = {
                 event.rule_file: {
                     "type": event.rule_type,

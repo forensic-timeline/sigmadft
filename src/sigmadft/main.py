@@ -110,7 +110,7 @@ def main():
     )
 
     if merged_high_timelines is None:
-        print("No events were detected by any rules.")
+        print("The input has no log lines.")
         total_end_time = time.time()
         print(
             f"\nTotal execution time: {format_duration(total_end_time - total_start_time)}"
@@ -121,7 +121,9 @@ def main():
     output_start_time = time.time()
     format_label = output_format.upper()
     print(f"Writing results to {format_label} file: {output_path} ...")
-    print(f"Total events in merged timeline: {len(merged_high_timelines.events)}")
+    detected = pipeline.detected_count(merged_high_timelines.events)
+    print(f"Total events in merged timeline: {len(merged_high_timelines.events)} "
+          f"({detected} detected, {len(merged_high_timelines.events) - detected} {pipeline.UNRECOGNIZED})")
     pipeline.write_timeline(merged_high_timelines, output_path)
 
     # Event reconstruction (grouped version, always written): adjacent events with

@@ -34,6 +34,17 @@ def _iso_or_none(value: str):
         return None
 
 
+# Type SigmaDFT gives a log line no rule matched (sigmadft.pipeline.UNRECOGNIZED;
+# not imported, so log2graph does not depend on the sigmadft package)
+UNRECOGNIZED = "unrecognized"
+
+
+def _as_dict(value) -> Dict:
+    """type_candidate / keys of an output row: a dict, or "-" for an
+    unrecognized line (stored as an empty JSON object)."""
+    return value if isinstance(value, dict) else {}
+
+
 class GraphWriter:
     def __init__(self, uri: str, user: str, password: str, database: str):
         check_database_name(database)
@@ -88,7 +99,8 @@ class GraphWriter:
     def clear_detection(self) -> None:
         """Remove SigmaDFT results: :Detected labels, sigmadft_* properties, HLEs."""
         self.clear_hle()
-        self._run("MATCH (e:Detected) REMOVE e:Detected, e.sigmadft_type, e.sigmadft_category, "
+        self._run("MATCH (e:Event) WHERE e:Detected OR e.sigmadft_type IS NOT NULL "
+                  "REMOVE e:Detected, e.sigmadft_type, e.sigmadft_category, "
                   "e.sigmadft_description, e.sigmadft_type_candidate")
 
     def ensure_constraints(self) -> None:
@@ -151,26 +163,30 @@ class GraphWriter:
     # SigmaDFT results
     # ------------------------------------------------------------------
     def annotate_events(self, sigmadft_events: List[Dict]) -> int:
-        """Copy per-line SigmaDFT detections onto Event nodes (+ :Detected)."""
+        """Copy the per-line SigmaDFT result onto Event nodes. Lines matched by a
+        rule also get :Detected; "unrecognized" lines (no rule matched) only get
+        sigmadft_type. Returns the number of detected lines."""
         rows = [{
             "id": int(ev["id"]),
+            "detected": ev.get("type") != UNRECOGNIZED,
             "type": ev.get("type"),
             "category": ev.get("category"),
             "description": ev.get("description"),
-            "type_candidate": json.dumps(ev.get("type_candidate") or {}, ensure_ascii=False),
+            "type_candidate": json.dumps(_as_dict(ev.get("type_candidate")), ensure_ascii=False),
         } for ev in sigmadft_events]
         self._rows(
-            "UNWIND $rows AS r MATCH (e:Event {event_id: r.id}) SET e:Detected, "
-            "e.sigmadft_type = r.type, e.sigmadft_category = r.category, "
+            "UNWIND $rows AS r MATCH (e:Event {event_id: r.id}) "
+            "FOREACH (_ IN CASE WHEN r.detected THEN [1] ELSE [] END | SET e:Detected) "
+            "SET e.sigmadft_type = r.type, e.sigmadft_category = r.category, "
             "e.sigmadft_description = r.description, e.sigmadft_type_candidate = r.type_candidate",
             rows)
-        return len(rows)
+        return sum(1 for r in rows if r["detected"])
 
     def import_hle(self, grouped_events: List[Dict]) -> Dict[str, int]:
         """High-level events from SigmaDFT grouped output (option a: as-is)."""
         rows = []
         for seq, ev in enumerate(grouped_events):
-            keys = ev.get("keys") or {}
+            keys = _as_dict(ev.get("keys"))
             props = {
                 "hle_id": int(ev["id"]),
                 "seq": seq,
@@ -185,7 +201,7 @@ class GraphWriter:
                 "plugin": ev.get("plugin"),
                 "files": ev.get("files"),
                 "keys": json.dumps(keys, ensure_ascii=False),
-                "type_candidate": json.dumps(ev.get("type_candidate") or {}, ensure_ascii=False),
+                "type_candidate": json.dumps(_as_dict(ev.get("type_candidate")), ensure_ascii=False),
             }
             # Flattened keys for querying, e.g. h.key_Source_IP
             for name, value in keys.items():

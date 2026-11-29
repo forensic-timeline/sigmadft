@@ -308,12 +308,13 @@ class Cases:
                     rows = pipeline.timeline_rows(merged)
                     job.write(f"Saved {out_json} and .csv")
                 writer.clear_detection()
-                writer.annotate_events(list(rows.values()))
-                writer.set_case(cases.detection_props(rule_source, len(rows), str(out_json) if out_json else None))
+                detected = writer.annotate_events(list(rows.values()))
+                writer.set_case(cases.detection_props(rule_source, detected, str(out_json) if out_json else None))
             finally:
                 writer.close()
-            return {"summary": f"Detected {len(rows):,} events with {rule_source} rules",
-                    "events": len(rows)}
+            return {"summary": f"Detected {detected:,} events with {rule_source} rules "
+                               f"({len(rows) - detected:,} {pipeline.UNRECOGNIZED})",
+                    "events": detected}
 
         return start_job(db, "detect", steps, work)
 
@@ -354,13 +355,17 @@ class Cases:
         return start_job(db, "reconstruct", steps, work)
 
     # -- export -----------------------------------------------------------------
-    def export(self, db: str, fmt: str):
-        """(filename, text) in the CLI output format of the case's current stage:
-        imported -> every log line with '-' analysis fields; detected -> the
-        SigmaDFT output; reconstructed -> the grouped output."""
+    def export(self, db: str, fmt: str, rows_kind: Optional[str] = None):
+        """(filename, text) in the CLI output format. Without rows_kind, the
+        case's current stage: imported -> every log line with '-' analysis
+        fields; detected -> the SigmaDFT output; reconstructed -> the grouped
+        output. rows_kind (the web timeline tabs): 'events' -> the SigmaDFT
+        output (every log line before detection), 'hles' -> the grouped output."""
         config.check_database_name(db)
         if fmt not in ("json", "csv"):
             raise CaseError("Format must be json or csv.")
+        if rows_kind not in (None, "events", "hles"):
+            raise CaseError("Rows must be events or hles.")
         if active_job(db):
             raise CaseError("Wait until the running job of this case has finished.", 409)
         writer = self.writer(db)
@@ -369,6 +374,10 @@ class Cases:
         finally:
             writer.close()
         stage = info.get("stage")
+        if rows_kind == "hles" and stage != "reconstructed":
+            raise CaseError("No high-level events yet: run event reconstruction first.", 409)
+        if rows_kind == "events" and stage == "reconstructed":
+            stage = "detected"
         csv_path = Path(info["source_csv"])
         grouped = False
         if stage == "reconstructed":
@@ -396,6 +405,45 @@ class Cases:
             pipeline.write_rows_csv(rows, buffer, grouped=grouped)
             text = buffer.getvalue()
         return f"{stem}.{fmt}", text
+
+
+    # -- timeline ---------------------------------------------------------------
+    def timeline(self, db: str) -> Dict[str, Any]:
+        """Rows for the web timeline, in the CLI output format (pipeline.FIELDS):
+        events = every log line (the SigmaDFT output row when the line was
+        detected, otherwise the '-' row), hles = the grouped output (with count
+        and ids) once reconstructed. Cached until the case's stage changes."""
+        config.check_database_name(db)
+        writer = self.writer(db)
+        try:
+            info = self._case(writer)
+        finally:
+            writer.close()
+        key = (info.get("stage"), info.get("detected_at"), info.get("reconstructed_at"),
+               info.get("imported_at"))
+        cached = _timeline_cache.get(db)
+        if cached and cached[0] == key:
+            return cached[1]
+        csv_path = Path(info["source_csv"])
+        if not csv_path.exists():
+            raise CaseError(f"The log file of this case is missing: {csv_path}", 409)
+        rows = pipeline.undetected_rows(
+            pipeline.build_low_timeline(str(csv_path), decode=bool(info.get("decode"))))
+        events = {row["id"]: row for row in rows.values()}
+        stage = info.get("stage")
+        if stage in ("detected", "reconstructed") and info.get("detection_output"):
+            for row in pipeline.read_rows_json(info["detection_output"]).values():
+                events[row["id"]] = row
+        hles = []
+        if stage == "reconstructed" and info.get("grouped_output"):
+            hles = list(pipeline.read_rows_json(info["grouped_output"]).values())
+        result = {"stage": stage, "fields": pipeline.FIELDS, "grouped_fields": pipeline.GROUPED_FIELDS,
+                  "events": list(events.values()), "hles": hles}
+        _timeline_cache[db] = (key, result)
+        return result
+
+
+_timeline_cache: Dict[str, Any] = {}
 
 
 def _stem(info: Dict[str, Any], csv_path: Path) -> str:

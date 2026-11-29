@@ -91,6 +91,10 @@ input[type="checkbox"] { accent-color: var(--ink); margin: 0; }
 .icon-btn:hover:not(:disabled), .icon-btn[aria-pressed="true"] { color: var(--ink); }
 .icon-btn svg { display: block; }
 .case-label { color: var(--ink-soft); margin-right: -2px; }
+/* current case; a click opens the Choose a case dialog (the only way to switch) */
+#btn-case { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; font-weight: 600; }
+#case-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#btn-case.empty #case-current { color: var(--ink-soft); font-weight: 400; }
 .brand { font-size: var(--fs-lg); font-weight: 700; margin-right: 8px; letter-spacing: -0.01em; }
 .tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
@@ -125,12 +129,14 @@ input[type="checkbox"] { accent-color: var(--ink); margin: 0; }
 #sidebar { display: flex; flex-direction: column; }
 #sidebar > section:last-of-type { margin-bottom: 18px; }
 .sidebar-foot {
-  flex: none; margin: auto -12px -12px; padding: 10px 12px;
+  /* same height as the closed Timeline drawer next to it (padding 6px + one 27.5px row + 1px border) */
+  flex: none; margin: auto -12px -12px; padding: 6px 12px;
   display: flex; flex-direction: column; gap: 10px;
   background: var(--panel); border-top: 1px solid var(--line); color: var(--ink-soft);
 }
 .menu-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0 0; color: var(--ink); }
-.settings h2 { margin-bottom: 4px; }
+.settings { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 16px; }
+#settings-dialog { width: min(340px, calc(100vw - 32px)); }
 .menu-item {
   display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 8px;
   width: calc(100% + 8px); margin: 0 -4px; padding: 4px; text-align: left;
@@ -141,14 +147,14 @@ input[type="checkbox"] { accent-color: var(--ink); margin: 0; }
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Settings > Database dialog and the case picker shown on open */
-#db-dialog, #case-dialog, #new-case-dialog {
+#db-dialog, #case-dialog, #new-case-dialog, #about-dialog, #settings-dialog {
   width: min(420px, calc(100vw - 32px)); padding: 16px 18px; color: var(--ink);
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
 }
-#db-dialog::backdrop, #case-dialog::backdrop, #new-case-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
-#db-dialog h2, #case-dialog h2, #new-case-dialog h2 { font-size: var(--fs-lg); margin-bottom: 4px; }
-#db-dialog .hint, #case-dialog .hint, #new-case-dialog .hint { max-width: none; margin: 0 0 12px; }
+#db-dialog::backdrop, #case-dialog::backdrop, #new-case-dialog::backdrop, #about-dialog::backdrop, #settings-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+#db-dialog h2, #case-dialog h2, #new-case-dialog h2, #about-dialog h2, #settings-dialog h2 { font-size: var(--fs-lg); margin-bottom: 4px; }
+#db-dialog .hint, #case-dialog .hint, #new-case-dialog .hint, #about-dialog .hint { max-width: none; margin: 0 0 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .case-list { border: 0; margin: 0 0 14px; padding: 0; max-height: 50vh; overflow-y: auto; }
 .case-list label {
@@ -219,17 +225,32 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 .section-toggle.active { border-color: transparent; }
 .section-toggle.active .total { color: var(--ink); font-weight: 600; }
 #time-panel { margin-top: 8px; }
-#analysis-panel { margin-top: 8px; }
-#analysis-panel .hint { margin-top: 0; }
+/* Analysis: a button floating at the graph's top-left corner; its popover holds the case facts,
+   then the two steps (each needs the previous one) and the export. Moves below the query banner. */
+#analysis-float { position: absolute; z-index: 7; top: 10px; left: 10px; max-height: calc(100% - 20px);
+                  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+#stage:has(#view-banner:not([hidden])) #analysis-float { top: 58px; max-height: calc(100% - 68px); }
+#btn-analysis {
+  display: flex; align-items: center; gap: 7px; padding: 5px 10px; font-weight: 600;
+  background: var(--panel); border-color: var(--line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+#btn-analysis .total { font-weight: 400; }
+#btn-analysis[aria-expanded="true"] { border-color: var(--ink); }
+#btn-analysis[aria-expanded="true"] .caret { transform: rotate(90deg); }
+#analysis-panel {
+  width: 280px; min-height: 0; overflow: auto; padding: 10px 12px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+#analysis-panel .hint { margin: 0; }
 #analysis-panel .hint.error { color: var(--danger); margin-top: 10px; }
 
-/* Analysis: case facts, then the two steps (each needs the previous one) and the export */
 .case-facts { grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 0 0 10px; font-size: var(--fs-sm); }
 .case-facts dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .steps { list-style: none; margin: 0; padding: 0; }
-.step, .export { padding: 8px 0 0; border-top: 1px solid var(--line); }
-.step + .step, .steps + .export { margin-top: 8px; }
-#sidebar .step h3, #sidebar .export h3 { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--ink); font-size: var(--fs-sm); }
+.step { padding: 8px 0 0; border-top: 1px solid var(--line); }
+.step + .step { margin-top: 8px; }
+.step h3 { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--ink); font-size: var(--fs-sm); font-weight: 600; }
 .step-mark {
   display: inline-grid; place-items: center; width: 17px; height: 17px; flex: none;
   border: 1px solid var(--ink-faint); border-radius: 50%; font-size: var(--fs-xs); color: var(--ink-soft);
@@ -242,7 +263,6 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 .step-row { display: flex; gap: 6px; margin-top: 6px; }
 .step-row select { flex: 1; min-width: 0; }
 .step-row button { padding: 3px 10px; font-size: var(--fs-sm); }
-.export .step-row button { flex: 1; }
 #view-panel { margin-top: 10px; }
 #sidebar h3 { font-size: var(--fs-sm); font-weight: 600; margin: 0 0 4px; color: var(--ink-soft); }
 .subsection + .subsection { margin-top: 14px; }
@@ -267,7 +287,8 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 #time-hint.error { color: var(--danger); }
 
 /* graph stage */
-#stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+#stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+#graph-area { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 #graph { position: absolute; inset: 0; background: var(--canvas); }
 #view-banner {
   position: absolute; z-index: 5; top: 10px; left: 50%; transform: translateX(-50%);
@@ -354,26 +375,43 @@ details.all pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); fo
 .cypher-head { display: flex; gap: 8px; align-items: center; }
 .drawer-toggle { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; background: transparent; border-color: transparent; padding-left: 2px; }
 .caret { width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .12s; }
-#cypher-panel:not(.collapsed) .caret { transform: rotate(90deg); }
 .readonly { color: var(--ink-faint); font-size: var(--fs-sm); margin-right: auto; }
-#cypher-panel.collapsed #cypher-body,
-#cypher-panel.collapsed #cypher-examples,
-#cypher-panel.collapsed #btn-run,
-#cypher-panel.collapsed #btn-show-result { display: none; }
+/* header always shown; its caret button (or Ctrl+K) hides / shows the editor and result below */
+#cypher-body[hidden] { display: none; }
+#btn-toggle-cypher { display: inline-flex; align-items: center; justify-content: center; }
+#btn-toggle-cypher .caret { transform: rotate(90deg); }
+#btn-toggle-cypher[aria-expanded="false"] .caret { transform: rotate(-90deg); }
+#cypher-title { font-size: var(--fs-md); font-weight: 600; margin: 0; }
+.drawer-close {
+  width: 28px; height: 28px; padding: 0; font-size: 18px; line-height: 1;
+  background: transparent; border-color: transparent; color: var(--ink-soft);
+}
+.drawer-close:hover:not(:disabled) { color: var(--ink); border-color: transparent; }
 #cypher-body { margin-top: 6px; display: grid; gap: 8px; }
 #cypher { width: 100%; max-height: 20vh; padding: 6px 8px; font-family: var(--mono); font-size: var(--fs-sm); resize: vertical; background: var(--canvas); }
-#cypher-result { max-height: 22vh; overflow: auto; }
-#cypher-result:empty { display: none; }
-#cypher-result table { border-collapse: collapse; font-size: var(--fs-sm); }
-#cypher-result th, #cypher-result td { padding: 3px 10px 3px 0; border-bottom: 1px solid var(--line); text-align: left;
-  max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#cypher-result th { color: var(--ink-faint); font-weight: 400; position: sticky; top: 0; background: var(--panel); }
-#cypher-result .error { color: var(--danger); white-space: pre-wrap; margin: 0; }
-.ref { text-decoration: underline; text-decoration-color: var(--ink-faint); text-underline-offset: 2px; cursor: pointer; }
-.ref:hover { text-decoration-color: var(--ink); }
+/* no result table: Run shows the result in the graph (rows in the Timeline);
+   this line only reports an error or a result without nodes */
+#cypher-msg { margin: 0; max-width: none; }
+#cypher-msg.error { color: var(--danger); white-space: pre-wrap; }
 
 /* status bar */
-#statusbar { padding: 3px 12px; min-height: 22px; background: var(--canvas); border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+/* footer: same size as the status bar */
+#footer { display: flex; gap: 8px; align-items: center; padding: 0 12px; height: 22px;
+          background: var(--panel); border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--ink-faint); }
+.footer-name { color: var(--ink-soft); font-weight: 600; }
+/* right side: About (dialog), API (docs), GIT (repository) */
+.footer-links { display: flex; gap: 2px; margin-left: auto; }
+.footer-links a, .footer-links button {
+  padding: 0 8px; border: 0; border-radius: 3px; background: transparent; font: inherit;
+  color: var(--ink-soft); text-decoration: none; line-height: 20px; cursor: pointer;
+}
+.footer-links a:hover, .footer-links button:hover:not(:disabled) { color: var(--ink); background: var(--raised); }
+#about-dialog { max-width: 460px; }
+#about-dialog a { color: var(--ink); text-underline-offset: 2px; }
+/* status bar: between the graph and the Timeline drawer */
+#statusbar { flex: none; display: flex; gap: 12px; align-items: baseline; padding: 3px 12px; min-height: 22px; background: var(--canvas); border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+#status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#graph-count { flex: none; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 #status { color: var(--ink-faint); }
 #status.error { color: var(--danger); }
 
@@ -388,3 +426,49 @@ details.all pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); fo
 #layout { position: relative; }
 /* Code and log text must show the exact characters typed: no ligatures (-> stays -> ) */
 pre, textarea, #cypher { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
+
+/* timeline drawer: bottom of the graph column; rows of the Event / HighLevelEvent
+   nodes shown, with the columns of the SigmaDFT CSV result */
+#timeline-panel { flex: none; background: var(--panel); border-top: 1px solid var(--line); padding: 6px 12px; }
+.timeline-head { display: flex; gap: 10px; align-items: center; }
+#timeline-panel .total { color: var(--ink-faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+/* tabs: Low-level events | High-level events, each with its shown/total count;
+   visible while the drawer is closed too (a click opens it on that tab) */
+#timeline-tabs { display: flex; gap: 2px; align-self: stretch; margin: -6px 0; }
+#timeline-tabs button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; font-size: var(--fs-sm);
+  background: transparent; border: 0; border-radius: 0; border-bottom: 2px solid transparent; color: var(--ink-soft);
+}
+#timeline-tabs button:hover:not(:disabled) { color: var(--ink); background: var(--raised); }
+#timeline-panel:not(.collapsed) #timeline-tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+#timeline-tabs button:disabled { color: var(--ink-faint); }
+.tab-count { color: var(--ink-faint); font-weight: 400; font-variant-numeric: tabular-nums; }
+#timeline-panel:not(.collapsed) .drawer-toggle .caret { transform: rotate(90deg); }
+#timeline-panel.collapsed #timeline-body { display: none; }
+#timeline-body { margin-top: 6px; }
+#timeline-scroll {
+  height: clamp(140px, 32vh, 320px); overflow: auto;
+  background: var(--canvas); border: 1px solid var(--line); border-radius: 4px;
+}
+#timeline-scroll[hidden] { display: none; }
+#timeline-table { table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
+#timeline-table th {
+  position: sticky; top: 0; z-index: 1; padding: 4px 8px; text-align: left; font-weight: 600;
+  color: var(--ink-soft); background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+#timeline-table td {
+  height: 26px; box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+#timeline-table td.mono { font-family: var(--mono); font-size: var(--fs-xs); font-variant-ligatures: none; }
+.timeline-export { display: flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ink-soft); font-size: var(--fs-sm); }
+.timeline-export button { padding: 2px 10px; font-size: var(--fs-sm); }
+#timeline-pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 6px;
+                  color: var(--ink-soft); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+#timeline-pager[hidden] { display: none; }
+#timeline-pager button { padding: 2px 10px; font-size: var(--fs-sm); }
+#timeline-tbody tr[data-node] { cursor: pointer; }
+#timeline-tbody tr[data-node]:hover td { background: var(--raised); }
+#timeline-tbody tr.selected td { background: var(--raised); box-shadow: inset 0 1px 0 var(--ink), inset 0 -1px 0 var(--ink); }
+#timeline-hint { margin: 6px 0 0; }
+#timeline-hint.error { color: var(--danger); }

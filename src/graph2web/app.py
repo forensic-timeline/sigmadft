@@ -355,10 +355,17 @@ def job_status(job_id: str) -> Dict[str, Any]:
     return _case_call(get_job, job_id).to_dict()
 
 
+@app.get("/api/timeline")
+def timeline(db: str = Query(...)) -> Dict[str, Any]:
+    """Every log line (and high-level event) of the case as SigmaDFT output rows."""
+    return _case_call(cases.timeline, db)
+
+
 @app.get("/api/export")
-def export(db: str = Query(...), format: str = Query("json")) -> Response:
-    """Download the case in the SigmaDFT CLI output format of its current stage."""
-    filename, text = _case_call(cases.export, db, format)
+def export(db: str = Query(...), format: str = Query("json"), rows: Optional[str] = Query(None)) -> Response:
+    """Download the case in the SigmaDFT CLI output format: of its current stage, or
+    rows=events (SigmaDFT output) / rows=hles (grouped output)."""
+    filename, text = _case_call(cases.export, db, format, rows)
     media = "application/json" if format == "json" else "text/csv"
     return Response(content=text, media_type=f"{media}; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})

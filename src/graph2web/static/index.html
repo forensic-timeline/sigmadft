@@ -21,11 +21,12 @@
       </svg>
     </button>
     <span class="brand">SigmaDFT</span>
-    <label class="case-label" for="db-select">Case:</label>
-    <select id="db-select"></select>
+    <span class="case-label" id="case-label">Case:</span>
+    <button id="btn-case" class="empty" type="button" aria-haspopup="dialog" aria-controls="case-dialog"
+            aria-labelledby="case-label case-current" title="Choose a case">
+      <span id="case-current">Choose a case…</span>
+    </button>
     <button id="btn-reload" type="button" title="Load the database again from Neo4j">Reload</button>
-    <button id="btn-new-case" type="button" aria-haspopup="dialog" aria-controls="new-case-dialog"
-            title="Upload a Plaso timeline CSV as a new case">New case</button>
 
     <div id="search-box">
       <input id="search" type="search" placeholder="Search IP, user, event, type" autocomplete="off" aria-label="Search nodes">
@@ -43,48 +44,7 @@
   </header>
 
   <main id="layout">
-    <aside id="sidebar" aria-label="Analysis, legend and filters">
-      <section id="analysis-section">
-        <h2><button id="btn-analysis" type="button" class="section-toggle" aria-expanded="true" aria-controls="analysis-panel"
-                    title="Show or hide the analysis steps"><span class="caret" aria-hidden="true"></span>Analysis <span id="analysis-total" class="total"></span></button></h2>
-        <div id="analysis-panel">
-          <p id="case-empty" class="hint">Open a case, or make one with New case.</p>
-          <div id="case-body" hidden>
-            <dl id="case-facts" class="facts case-facts"></dl>
-            <ol class="steps">
-              <li id="step-detect" class="step">
-                <h3><span class="step-mark" aria-hidden="true">1</span>Anomaly detection</h3>
-                <p id="detect-status" class="step-status"></p>
-                <div class="step-row">
-                  <label for="rule-source" class="sr-only">Rule source</label>
-                  <select id="rule-source" title="Rules used by SigmaDFT">
-                    <option value="all">All rules</option>
-                    <option value="atlas">Atlas rules</option>
-                    <option value="sigma">Sigma rules</option>
-                  </select>
-                  <button id="btn-detect" type="button" title="Run SigmaDFT rules on every log line">Run</button>
-                </div>
-              </li>
-              <li id="step-reconstruct" class="step">
-                <h3><span class="step-mark" aria-hidden="true">2</span>Event reconstruction</h3>
-                <p id="reconstruct-status" class="step-status"></p>
-                <div class="step-row">
-                  <button id="btn-reconstruct" type="button" title="Group adjacent detected events of the same type into high-level events">Build high-level events</button>
-                </div>
-              </li>
-            </ol>
-            <div class="export">
-              <h3>Export</h3>
-              <p id="export-status" class="step-status"></p>
-              <div class="step-row">
-                <button id="btn-export-json" type="button">JSON</button>
-                <button id="btn-export-csv" type="button">CSV</button>
-              </div>
-            </div>
-            <p id="case-error" class="hint error" role="alert" hidden></p>
-          </div>
-        </div>
-      </section>
+    <aside id="sidebar" aria-label="Time range, filters and settings">
       <section id="time-section">
         <h2><button id="btn-time" type="button" class="section-toggle" aria-expanded="true" aria-controls="time-panel"
                     title="Show or hide the time range filter"><span class="caret" aria-hidden="true"></span>Time range <span id="time-total" class="total"></span></button></h2>
@@ -138,41 +98,104 @@
         </div>
       </section>
       <div class="sidebar-foot">
-        <nav class="settings" aria-label="Settings">
-          <h2>Settings</h2>
-          <button id="btn-settings-db" type="button" class="menu-item" aria-haspopup="dialog" aria-controls="db-dialog">
-            <span class="menu-name">Database</span><span id="settings-db-sub" class="menu-sub"></span><span class="caret" aria-hidden="true"></span>
-          </button>
-          <div class="menu-row">
-            <span class="menu-name" id="theme-label">Theme</span>
-            <div id="theme-mode" class="seg" role="radiogroup" aria-labelledby="theme-label">
-              <button type="button" role="radio" aria-checked="true" data-theme="light">Light</button>
-              <button type="button" role="radio" aria-checked="false" data-theme="dark">Dark</button>
-            </div>
-          </div>
-        </nav>
+        <button id="btn-settings" type="button" class="menu-item" aria-haspopup="dialog" aria-controls="settings-dialog"
+                title="Database connection and theme">
+          <span class="menu-name">Settings</span>
+        </button>
       </div>
     </aside>
 
     <section id="stage">
-      <div id="view-banner" hidden>
-        <span id="view-banner-text"></span>
-        <button id="btn-back" type="button">Back to full graph</button>
-      </div>
-      <div id="graph" aria-label="Graph view"></div>
-      <div id="loader" role="status" aria-live="polite" hidden>
-        <div class="loader-head">
-          <span id="loader-text">Loading</span>
-          <span id="loader-time" class="loader-time"></span>
+      <div id="graph-area">
+        <div id="view-banner" hidden>
+          <span id="view-banner-text"></span>
+          <button id="btn-back" type="button">Back to full graph</button>
         </div>
-        <div class="loader-track"><span id="loader-bar"></span></div>
-        <ol id="loader-steps" class="loader-steps">
-          <li>Query</li><li>Download</li><li>Build</li><li>Layout</li>
-        </ol>
+        <div id="graph" aria-label="Graph view"></div>
+        <section id="analysis-float">
+          <button id="btn-analysis" type="button" aria-expanded="false" aria-controls="analysis-panel"
+                  title="Analysis steps for this case">Analysis <span id="analysis-total" class="total"></span><span class="caret" aria-hidden="true"></span></button>
+          <div id="analysis-panel" role="dialog" aria-label="Analysis" hidden>
+            <p id="case-empty" class="hint">Open a case, or make one with New case… in Choose a case (click Case in the top bar).</p>
+            <div id="case-body" hidden>
+              <dl id="case-facts" class="facts case-facts"></dl>
+              <ol class="steps">
+                <li id="step-detect" class="step">
+                  <h3><span class="step-mark" aria-hidden="true">1</span>Anomaly detection</h3>
+                  <p id="detect-status" class="step-status"></p>
+                  <div class="step-row">
+                    <label for="rule-source" class="sr-only">Rule source</label>
+                    <select id="rule-source" title="Rules used by SigmaDFT">
+                      <option value="all">All rules</option>
+                      <option value="atlas">Atlas rules</option>
+                      <option value="sigma">Sigma rules</option>
+                    </select>
+                    <button id="btn-detect" type="button" title="Run SigmaDFT rules on every log line">Run</button>
+                  </div>
+                </li>
+                <li id="step-reconstruct" class="step">
+                  <h3><span class="step-mark" aria-hidden="true">2</span>Event reconstruction</h3>
+                  <p id="reconstruct-status" class="step-status"></p>
+                  <div class="step-row">
+                    <button id="btn-reconstruct" type="button" title="Group adjacent detected events of the same type into high-level events">Build high-level events</button>
+                  </div>
+                </li>
+              </ol>
+              <p id="case-error" class="hint error" role="alert" hidden></p>
+            </div>
+          </div>
+        </section>
+        <div id="loader" role="status" aria-live="polite" hidden>
+          <div class="loader-head">
+            <span id="loader-text">Loading</span>
+            <span id="loader-time" class="loader-time"></span>
+          </div>
+          <div class="loader-track"><span id="loader-bar"></span></div>
+          <ol id="loader-steps" class="loader-steps">
+            <li>Query</li><li>Download</li><li>Build</li><li>Layout</li>
+          </ol>
+        </div>
+        <section id="community-section" aria-label="Communities legend" hidden>
+          <h2>Communities <span id="community-total" class="total"></span></h2>
+          <ul id="community-legend" class="legend"></ul>
+        </section>
       </div>
-      <section id="community-section" aria-label="Communities legend" hidden>
-        <h2>Communities <span id="community-total" class="total"></span></h2>
-        <ul id="community-legend" class="legend"></ul>
+      <div id="statusbar">
+        <span id="status" role="status"></span>
+        <span id="graph-count" title="Nodes and relationships shown in the graph (after the filters) / in the active graph"></span>
+      </div>
+      <section id="timeline-panel" class="collapsed" aria-label="Timeline">
+        <div class="timeline-head">
+          <button id="btn-toggle-timeline" type="button" class="drawer-toggle" aria-expanded="false" aria-controls="timeline-body"
+                  title="Open or close the timeline of the nodes shown in the graph">
+            <span class="caret" aria-hidden="true"></span>Timeline
+          </button>
+          <div id="timeline-tabs" role="tablist" aria-label="Timeline rows">
+            <button type="button" role="tab" aria-selected="true" aria-controls="timeline-body" data-mode="events"
+                    title="Low-level events (log lines) shown in the graph">Low-level events <span class="tab-count" data-count="events"></span></button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="timeline-body" data-mode="hles"
+                    title="High-level events shown in the graph">High-level events <span class="tab-count" data-count="hles"></span></button>
+          </div>
+          <div class="timeline-export" role="group" aria-label="Export all rows of the open tab">
+            <span>Export all</span>
+            <button id="btn-export-json" type="button">JSON</button>
+            <button id="btn-export-csv" type="button">CSV</button>
+          </div>
+        </div>
+        <div id="timeline-body">
+          <div id="timeline-scroll" tabindex="0">
+            <table id="timeline-table">
+              <thead id="timeline-thead"></thead>
+              <tbody id="timeline-tbody"></tbody>
+            </table>
+          </div>
+          <div id="timeline-pager" hidden>
+            <button id="btn-tl-prev" type="button" aria-label="Previous 100 rows">&lsaquo; Prev</button>
+            <span id="timeline-range"></span>
+            <button id="btn-tl-next" type="button" aria-label="Next 100 rows">Next &rsaquo;</button>
+          </div>
+          <p id="timeline-hint" class="hint"></p>
+        </div>
       </section>
     </section>
 
@@ -182,23 +205,68 @@
     </aside>
   </main>
 
-  <section id="cypher-panel" class="collapsed">
+  <section id="cypher-panel" aria-labelledby="cypher-title">
     <div class="cypher-head">
-      <button id="btn-toggle-cypher" type="button" class="drawer-toggle" aria-expanded="false" aria-controls="cypher-body" title="Open or close the query drawer (Ctrl+K)">
-        <span class="caret" aria-hidden="true"></span>Query
-      </button>
+      <h2 id="cypher-title">Manual query</h2>
       <span class="readonly">read-only Cypher</span>
       <select id="cypher-examples" aria-label="Example queries">
         <option value="">Example queries</option>
       </select>
       <button id="btn-run" type="button" title="Run query (Ctrl+Enter)">Run</button>
-      <button id="btn-show-result" type="button" disabled>Show result as graph</button>
+      <button id="btn-toggle-cypher" type="button" class="drawer-close" aria-expanded="false" aria-controls="cypher-body"
+              aria-label="Show or hide the query editor and result" title="Hide or show the query editor and result (Ctrl+K)"><span class="caret" aria-hidden="true"></span></button>
     </div>
-    <div id="cypher-body">
+    <div id="cypher-body" hidden>
       <textarea id="cypher" spellcheck="false" rows="3" aria-label="Cypher query">MATCH (h:HighLevelEvent)-[r:FOLLOWED_BY]->(n) RETURN h, r, n</textarea>
-      <div id="cypher-result"></div>
+      <p id="cypher-msg" class="hint" role="status" hidden></p>
     </div>
   </section>
+
+  <footer id="footer">
+    <span class="footer-name">SigmaDFT</span>
+    <span>&copy; 2026</span>
+    <nav class="footer-links" aria-label="About SigmaDFT">
+      <button id="btn-about" type="button" aria-haspopup="dialog" aria-controls="about-dialog">About</button>
+      <a href="/api/docs" target="_blank" rel="noopener">API</a>
+      <a href="https://github.com/forensic-timeline/sigmadft" target="_blank" rel="noopener noreferrer">GIT</a>
+    </nav>
+  </footer>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+    <div class="settings">
+      <button id="btn-settings-db" type="button" class="menu-item" aria-haspopup="dialog" aria-controls="db-dialog">
+        <span class="menu-name">Database</span><span id="settings-db-sub" class="menu-sub"></span><span class="caret" aria-hidden="true"></span>
+      </button>
+      <div class="menu-row">
+        <span class="menu-name" id="theme-label">Theme</span>
+        <div id="theme-mode" class="seg" role="radiogroup" aria-labelledby="theme-label">
+          <button type="button" role="radio" aria-checked="true" data-theme="light">Light</button>
+          <button type="button" role="radio" aria-checked="false" data-theme="dark">Dark</button>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <span class="spacer"></span>
+      <button id="btn-settings-close" type="button" class="primary">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <h2 id="about-title">About SigmaDFT</h2>
+    <p class="hint">SigmaDFT reconstructs forensic events from Plaso timeline CSV files with Sigma-style rules.
+      This web app imports a case into Neo4j as a graph, runs anomaly detection (SigmaDFT rules) and event
+      reconstruction (high-level events), and lets you explore and export the result.</p>
+    <dl class="facts">
+      <dt>API</dt><dd><a href="/api/docs" target="_blank" rel="noopener">/api/docs</a></dd>
+      <dt>Source</dt><dd><a href="https://github.com/forensic-timeline/sigmadft" target="_blank" rel="noopener noreferrer">github.com/forensic-timeline/sigmadft</a></dd>
+      <dt>Rules</dt><dd><a href="https://github.com/forensic-timeline/atlas" target="_blank" rel="noopener noreferrer">github.com/forensic-timeline/atlas</a></dd>
+    </dl>
+    <div class="dialog-actions">
+      <span class="spacer"></span>
+      <button id="btn-about-close" type="button" class="primary">Close</button>
+    </div>
+  </dialog>
 
   <dialog id="db-dialog" aria-labelledby="db-dialog-title">
     <form id="db-form" novalidate>
@@ -249,10 +317,6 @@
       </div>
     </form>
   </dialog>
-
-  <footer id="statusbar">
-    <span id="status" role="status"></span>
-  </footer>
 
   <script src="/static/vendor/graphology.umd.min.js"></script>
   <script src="/static/vendor/graphology-library.min.js"></script>

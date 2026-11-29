@@ -63,11 +63,8 @@ const BASE_SIZE = { HighLevelEvent: 8, IPAddress: 7, User: 7 };
 
 const EXAMPLES = [
   ["High-level event chain", "MATCH (h:HighLevelEvent)-[r:FOLLOWED_BY]->(n) RETURN h, r, n"],
-  ["HLE with more than one actor", "MATCH (h:HighLevelEvent) WHERE h.actor_count > 1\nRETURN h.hle_id, h.type, h.actor_ips, h.actor_users, h.actor_details"],
   ["All activity of one IP", "MATCH p=(ip:IPAddress {ip: '172.17.130.196'})-[:REQUEST|CONNECT]->(e)<-[:CONTAINS]-(h:HighLevelEvent)\nRETURN p"],
   ["Web attacker -> user -> sudo (cross-log)", "MATCH p=(ip:IPAddress)-[:REQUEST]->(:HTTPRequest)-[:RELATED_TO]->(u:User)-[:PERFORMED]->(a:AuthEvent)\nRETURN p"],
-  ["Events not detected by SigmaDFT", "MATCH (e:Event) WHERE NOT e:Detected RETURN e.event_id, e.log_type, e.message"],
-  ["Entity degree (top 20)", "MATCH (n) WHERE n:IPAddress OR n:User OR n:Page\nRETURN labels(n)[0] AS label, coalesce(n.ip, n.username, n.path) AS name, COUNT { (n)--() } AS degree\nORDER BY degree DESC LIMIT 20"],
 ];
 
 // ---------------------------------------------------------------------------
@@ -91,7 +88,6 @@ const state = {
   colorMode: "label",
   communityColor: new Map(),
   communities: [],       // Louvain communities, largest first
-  lastResult: null,
   time: {
     extent: null,        // {from, to} ms of all event times in the graph
     domain: null,        // {from, to} ms shown on the histogram (zoom)
@@ -566,6 +562,7 @@ function bindRendererEvents() {
 
 function selectNode(id, moveCamera = true) {
   state.selected = { kind: "node", id };
+  requestAnimationFrame(() => revealTimelineRow(id));
   updateNeighbors();
   renderDetails();
   refresh();
@@ -601,6 +598,35 @@ function syncLayout() {
     const p = sub.getNodeAttributes(id);
     return { ...a, x: p.x, y: p.y };
   }, { attributes: ["x", "y"] });
+}
+
+// Fit the camera to the nodes currently shown (label and time filters), not to the
+// whole graph: hidden nodes keep their positions and would otherwise set the bounds.
+function fitVisible() {
+  const r = state.renderer, g = state.graph;
+  if (!r || !g) return;
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity, n = 0;
+  g.forEachNode((id, a) => {
+    if (nodeHidden(id)) return;
+    const p = r.normalizationFunction({ x: a.x, y: a.y });
+    xMin = Math.min(xMin, p.x); xMax = Math.max(xMax, p.x);
+    yMin = Math.min(yMin, p.y); yMax = Math.max(yMax, p.y);
+    n++;
+  });
+  if (!n) { r.getCamera().animatedReset(); return; }
+  const cam = r.getCamera();
+  const x = (xMin + xMax) / 2, y = (yMin + yMax) / 2;
+  // Pixel size of the shown nodes at ratio 1; the viewport scales with 1 / ratio
+  const atOne = { cameraState: { x, y, angle: cam.angle, ratio: 1 } };
+  const a = r.framedGraphToViewport({ x: xMin, y: yMin }, atOne);
+  const b = r.framedGraphToViewport({ x: xMax, y: yMax }, atOne);
+  const { width, height } = r.getDimensions();
+  const pad = 40;
+  let ratio = Math.max(Math.abs(b.x - a.x) / Math.max(1, width - 2 * pad),
+                       Math.abs(b.y - a.y) / Math.max(1, height - 2 * pad));
+  const minRatio = r.getSetting("minCameraRatio") || 0.02;
+  ratio = Math.max(ratio, minRatio, 0.02);
+  cam.animate({ x, y, ratio }, { duration: 300 });
 }
 
 function startLayout(autoStopMs) {
@@ -641,7 +667,7 @@ function startLayout(autoStopMs) {
   $("btn-layout").setAttribute("aria-pressed", "true");
   if (autoStopMs) state.layoutTimer = setTimeout(() => {
     stopLayout();
-    if (state.renderer) state.renderer.getCamera().animatedReset();
+    fitVisible();
   }, autoStopMs);
 }
 
@@ -821,6 +847,7 @@ function binSpan(i) {
 }
 
 function renderTime() {
+  scheduleTimeline();
   const t = state.time;
   const g = state.graph;
   const hasTime = Boolean(t.extent);
@@ -1164,6 +1191,7 @@ function openInspector(open) {
 }
 
 function renderDetails() {
+  scheduleTimeline();
   const body = $("details-body");
   const sel = state.selected;
   const g = state.graph;
@@ -1248,10 +1276,19 @@ function runSearch() {
 // ---------------------------------------------------------------------------
 // Cypher
 // ---------------------------------------------------------------------------
+// Run a read-only query and show its nodes and relationships as the graph right
+// away (the Timeline then lists the events of the result); Back to full graph
+// returns to the whole case
 async function runCypher() {
-  const out = $("cypher-result");
   const query = $("cypher").value.trim();
   if (!query || !state.db) return;
+  const msg = $("cypher-msg");
+  const say = (text, error = false) => {
+    msg.textContent = text;
+    msg.classList.toggle("error", error);
+    msg.hidden = !text;
+  };
+  say("");
   setStatus("Running query…");
   try {
     const res = await api("/api/cypher", {
@@ -1259,94 +1296,52 @@ async function runCypher() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ db: state.db, query }),
     });
-    state.lastResult = res;
-    $("btn-show-result").disabled = res.nodes.length === 0;
-    out.replaceChildren(resultTable(res));
-    setStatus(`${res.rows.length} rows${res.truncated ? " (truncated)" : ""}, ${res.nodes.length} nodes, ${res.edges.length} relationships`);
+    const rows = `${res.rows.length.toLocaleString()} ${res.rows.length === 1 ? "row" : "rows"}${res.truncated ? " (truncated)" : ""}`;
+    if (res.nodes.length === 0) {
+      say(`The query returned ${rows} but no nodes, so the graph did not change. Return nodes (e.g. RETURN e) to see them in the graph.`);
+      setStatus(`${rows}, no nodes`);
+      return;
+    }
+    state.view = "query";
+    buildGraph(res);
+    $("view-banner-text").textContent = `Query result: ${res.nodes.length.toLocaleString()} nodes, `
+      + `${res.edges.length.toLocaleString()} relationships`;
+    $("view-banner").hidden = false;
+    setStatus(`${rows}, ${res.nodes.length} nodes, ${res.edges.length} relationships`);
   } catch (err) {
-    state.lastResult = null;
-    $("btn-show-result").disabled = true;
-    const p = document.createElement("p");
-    p.className = "error";
-    p.textContent = err.message;
-    out.replaceChildren(p);
+    say(err.message, true);
     setStatus("Query failed", true);
   }
-}
-
-function resultTable(res) {
-  const byId = new Map(res.nodes.map((n) => [n.id, n]));
-  const table = document.createElement("table");
-  const head = document.createElement("tr");
-  res.columns.forEach((c) => head.append(Object.assign(document.createElement("th"), { textContent: c })));
-  table.append(head);
-  const cell = (v) => {
-    if (v && typeof v === "object" && "node" in v) {
-      const n = byId.get(v.node);
-      const span = document.createElement("span");
-      span.className = "ref";
-      span.textContent = n ? caption(n.labels, n.props) : v.node;
-      span.addEventListener("click", () => {
-        if (state.graph && state.graph.hasNode(v.node)) selectNode(v.node);
-      });
-      return span;
-    }
-    if (v && typeof v === "object" && "relationship" in v) return document.createTextNode(`[:${v.type}]`);
-    if (v && typeof v === "object" && "path" in v) return document.createTextNode(`path (${v.path} rels)`);
-    return document.createTextNode(typeof v === "object" && v !== null ? JSON.stringify(v) : String(v));
-  };
-  res.rows.forEach((row) => {
-    const tr = document.createElement("tr");
-    row.forEach((v) => {
-      const td = document.createElement("td");
-      td.append(cell(v));
-      td.title = td.textContent;
-      tr.append(td);
-    });
-    table.append(tr);
-  });
-  return table;
-}
-
-function showResultAsGraph() {
-  const res = state.lastResult;
-  if (!res || res.nodes.length === 0) return;
-  state.view = "query";
-  buildGraph(res);
-  $("view-banner-text").textContent = `Query result: ${res.nodes.length} nodes, ${res.edges.length} relationships`;
-  $("view-banner").hidden = false;
 }
 
 function backToFull() {
   state.view = "full";
   $("view-banner").hidden = true;
   if (state.fullData) buildGraph(state.fullData);
+  setStatus(state.db);
 }
 
 // ---------------------------------------------------------------------------
 // Loading
 // ---------------------------------------------------------------------------
 async function loadDatabases({ pick = true } = {}) {
-  const sel = $("db-select");
-  let dbs;
-  try {
-    dbs = await api("/api/databases");
-  } catch (err) {
-    sel.replaceChildren();
-    throw err;
-  }
-  const placeholder = Object.assign(document.createElement("option"), { value: "", textContent: "Choose a case…", disabled: true });
-  sel.replaceChildren(placeholder, ...dbs.map((d) => Object.assign(document.createElement("option"), { value: d, textContent: d })));
-  sel.value = state.db && dbs.includes(state.db) ? state.db : "";
-  if (dbs.length === 0) setStatus(`No '${state.dbPrefix}*' database yet. Make one with New case.`);
+  const dbs = await api("/api/databases");
+  if (dbs.length === 0) setStatus(`No '${state.dbPrefix}*' database yet. Make one with New case… in this dialog.`);
   // No case is loaded until the user picks one (a large case takes a while to load)
   if (pick) openCasePicker(dbs);
   return dbs;
 }
 
 // ---------------------------------------------------------------------------
-// Case picker: shown when the app opens and after reconnecting to Neo4j
+// Case picker: shown when the app opens, after reconnecting to Neo4j, and when
+// the case name in the top bar is clicked (the only way to switch cases)
 // ---------------------------------------------------------------------------
+function renderCaseButton() {
+  $("case-current").textContent = state.db || "Choose a case…";
+  $("btn-case").classList.toggle("empty", !state.db);
+  $("btn-case").title = state.db ? `${state.db}: click to choose another case` : "Choose a case";
+}
+
 function openCasePicker(dbs) {
   const saved = localStorage.getItem("graph2web.db");
   const chosen = dbs.includes(state.db) ? state.db : dbs.includes(saved) ? saved : dbs[0];
@@ -1384,14 +1379,13 @@ function bindCasePicker() {
     const picked = $("case-list").querySelector("input:checked");
     if (!picked) return;
     dialog.close();
-    $("db-select").value = picked.value;
-    loadGraph();
+    loadGraph(picked.value);
   });
   $("btn-case-cancel").addEventListener("click", () => dialog.close());
   $("btn-case-new").addEventListener("click", () => { dialog.close(); openNewCase(); });
   dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
   dialog.addEventListener("close", () => {
-    if (!state.db) setStatus("No case open. Choose one from Case in the top bar.");
+    if (!state.db) setStatus("No case open. Click Case in the top bar to choose one.");
   });
 }
 
@@ -1471,7 +1465,13 @@ async function submitDbSettings(apply) {
 }
 
 function bindDbSettings() {
-  $("btn-settings-db").addEventListener("click", openDbSettings);
+  // Settings (sidebar button) opens a dialog with Database and Theme; Database
+  // replaces it with the connection dialog
+  const settings = $("settings-dialog");
+  $("btn-settings").addEventListener("click", () => settings.showModal());
+  $("btn-settings-close").addEventListener("click", () => settings.close());
+  settings.addEventListener("click", (e) => { if (e.target === settings) settings.close(); });
+  $("btn-settings-db").addEventListener("click", () => { settings.close(); openDbSettings(); });
   $("btn-db-cancel").addEventListener("click", () => $("db-dialog").close());
   $("btn-db-test").addEventListener("click", () => submitDbSettings(false));
   $("db-form").addEventListener("submit", (e) => { e.preventDefault(); submitDbSettings(true); });
@@ -1479,9 +1479,11 @@ function bindDbSettings() {
   $("db-dialog").addEventListener("click", (e) => { if (e.target === $("db-dialog")) $("db-dialog").close(); });
 }
 
-async function loadGraph() {
-  if (!$("db-select").value) return;
-  state.db = $("db-select").value;
+// Load a case (default: the open one again, as Reload does)
+async function loadGraph(db = state.db) {
+  if (!db) return;
+  state.db = db;
+  renderCaseButton();
   localStorage.setItem("graph2web.db", state.db);
   setStatus(`Loading ${state.db}…`);
   // A newer load (another case picked meanwhile) cancels this one
@@ -1492,14 +1494,18 @@ async function loadGraph() {
   setLoaderSteps(LOAD_STEPS);
   showLoader(0, `Querying ${state.db}…`);
   loadCaseInfo();
+  resetTimeline();
+  setAnalysisOpen(true); // every opened case starts with its analysis steps in view
   await document.fonts.ready;
-  const t0 = performance.now();
   try {
     const data = await fetchGraph(state.db, abort.signal);
     showLoader(2, `Building graph: ${data.nodes.length.toLocaleString()} nodes…`);
     await nextPaint();
     if (abort.signal.aborted) return;
     state.fullData = data;
+    // Size of the whole case graph, shown in the Analysis case facts
+    state.graphSize = { db: state.db, nodes: data.nodes.length, edges: data.edges.length };
+    renderCase();
     // A (re)loaded database starts without a time filter
     state.time.range = null;
     $("time-from").value = "";
@@ -1507,9 +1513,7 @@ async function loadGraph() {
     state.view = "full";
     $("view-banner").hidden = true;
     buildGraph(state.fullData);
-    setStatus(`${state.db}: ${state.fullData.nodes.length.toLocaleString()} nodes, `
-      + `${state.fullData.edges.length.toLocaleString()} relationships `
-      + `(${Math.round(performance.now() - t0)} ms)`);
+    setStatus(state.db);
   } catch (err) {
     if (abort.signal.aborted) return;   // replaced by a newer load
     hideLoader();
@@ -1589,12 +1593,27 @@ async function loadCaseInfo() {
   }
 }
 
+// Analysis popover: opened by the floating button, closed by it, Esc, or a click elsewhere
+function setAnalysisOpen(open) {
+  $("analysis-panel").hidden = !open;
+  $("btn-analysis").setAttribute("aria-expanded", String(open));
+}
+
+function bindAnalysis() {
+  $("btn-analysis").addEventListener("click", () => setAnalysisOpen($("analysis-panel").hidden));
+  document.addEventListener("pointerdown", (e) => {
+    if ($("analysis-panel").hidden || $("analysis-float").contains(e.target)) return;
+    if (e.target.closest("dialog")) return;
+    setAnalysisOpen(false);
+  });
+}
+
 function renderCase() {
   const info = caseState.info;
   const open = Boolean(state.db);
   $("case-empty").hidden = open;
   $("case-body").hidden = !open;
-  $("btn-new-case").disabled = caseState.busy;
+  $("btn-case-new").disabled = caseState.busy;
   $("analysis-total").textContent = info ? STAGE_NAMES[info.stage] || "" : "";
   if (!open) return;
 
@@ -1611,8 +1630,11 @@ function renderCase() {
     err.hidden = !caseState.error;
     err.textContent = caseState.error;
     const file = info.source_csv.split(/[\\/]/).pop();
+    const size = state.graphSize && state.graphSize.db === state.db ? state.graphSize : null;
     const rows = [["File", file, info.source_csv], ["Log lines", Number(info.rows).toLocaleString()],
-      ["Decode", info.decode ? "yes" : "no"], ["Imported", shortTime(info.imported_at)]];
+      ["Decode", info.decode ? "yes" : "no"], ["Imported", shortTime(info.imported_at)],
+      ["Nodes", size ? size.nodes.toLocaleString() : "…", "Nodes in the whole case graph (without the :Case node)"],
+      ["Relationships", size ? size.edges.toLocaleString() : "…", "Relationships in the whole case graph"]];
     facts.replaceChildren(...rows.flatMap(([k, v, title]) => {
       const dd = el("dd", "", v);
       if (title) dd.title = title;
@@ -1633,8 +1655,6 @@ function renderCase() {
   $("btn-detect").textContent = detected ? "Run again" : "Run";
   $("btn-reconstruct").disabled = disabled || !detected;
   $("btn-reconstruct").textContent = reconstructed ? "Build again" : "Build high-level events";
-  $("btn-export-json").disabled = disabled;
-  $("btn-export-csv").disabled = disabled;
 
   $("detect-status").textContent = !info ? "" : detected
     ? `${Number(info.detected_events).toLocaleString()} events detected with ${RULE_NAMES[info.rule_source] || "unknown rules"}, `
@@ -1643,10 +1663,7 @@ function renderCase() {
   $("reconstruct-status").textContent = !info ? "" : reconstructed
     ? `${Number(info.hle_count).toLocaleString()} high-level events, ${shortTime(info.reconstructed_at)}.`
     : detected ? "Not run yet. Groups adjacent detected events of the same type." : "Needs anomaly detection first.";
-  $("export-status").textContent = !info ? "" : reconstructed
-    ? "High-level events, as the SigmaDFT _grouped output."
-    : detected ? "Detected events, as the SigmaDFT output."
-    : `All ${Number(info.rows).toLocaleString()} log lines; analysis fields are "-".`;
+  renderTimelineExport();
 }
 
 // Poll a job until it ends; prefix = loader steps shown before the job's own (e.g. Upload)
@@ -1702,10 +1719,12 @@ async function runAnalysis(kind) {
   }
 }
 
-async function exportCase(format) {
+// rows: "events" (SigmaDFT output) or "hles" (grouped output); omitted = the case's stage
+async function exportCase(format, rows) {
   if (!state.db) return;
   try {
-    const res = await fetch(`/api/export?db=${encodeURIComponent(state.db)}&format=${format}`);
+    const res = await fetch(`/api/export?db=${encodeURIComponent(state.db)}&format=${format}`
+      + (rows ? `&rows=${rows}` : ""));
     if (!res.ok) {
       let detail = res.statusText;
       try { detail = (await res.json()).detail || detail; } catch (_) { /* not JSON */ }
@@ -1808,15 +1827,12 @@ async function submitNewCase() {
   await followJob(res.job, {
     prefix,
     onDone: async () => {
-      await loadDatabases({ pick: false });
-      $("db-select").value = res.db;
-      await loadGraph();
+      await loadGraph(res.db);
     },
   });
 }
 
 function bindNewCase() {
-  $("btn-new-case").addEventListener("click", openNewCase);
   $("nc-file").addEventListener("change", () => {
     const file = $("nc-file").files[0];
     $("nc-file").removeAttribute("aria-invalid");
@@ -1830,8 +1846,6 @@ function bindNewCase() {
   $("new-case-dialog").addEventListener("click", (e) => { if (e.target === $("new-case-dialog")) $("new-case-dialog").close(); });
   $("btn-detect").addEventListener("click", () => runAnalysis("detect"));
   $("btn-reconstruct").addEventListener("click", () => runAnalysis("reconstruct"));
-  $("btn-export-json").addEventListener("click", () => exportCase("json"));
-  $("btn-export-csv").addEventListener("click", () => exportCase("csv"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1867,12 +1881,235 @@ function applyTheme(name) {
   refresh();
 }
 
+// Manual query: the header stays; its caret button (or Ctrl+K) hides / shows the
+// editor below it (minimized by default)
 function toggleDrawer(open) {
-  const panel = $("cypher-panel");
-  const willOpen = open ?? panel.classList.contains("collapsed");
-  panel.classList.toggle("collapsed", !willOpen);
+  const body = $("cypher-body");
+  const willOpen = open ?? body.hidden;
+  body.hidden = !willOpen;
   $("btn-toggle-cypher").setAttribute("aria-expanded", String(willOpen));
   if (willOpen) $("cypher").focus();
+  else if (body.contains(document.activeElement)) $("btn-toggle-cypher").focus();
+}
+
+// ---------------------------------------------------------------------------
+// Timeline: the Event (or HighLevelEvent) nodes shown in the graph, as rows of the
+// SigmaDFT output (same columns as the CSV result). Rows come from /api/timeline,
+// fetched when the drawer is open for a case; the table is virtualised (fixed row
+// height) so cases with thousands of events stay fast.
+// ---------------------------------------------------------------------------
+const TL_PAGE = 100; // rows shown at once; the export has them all
+const TL_WIDTHS = {
+  id: 64, date_time_min: 250, date_time_max: 250, evidence_message: 460, type_candidate: 260,
+  type: 200, description: 280, category: 130, plugin: 150, files: 220, keys: 260, count: 64, ids: 180,
+};
+const TL_MONO = new Set(["evidence_message", "type_candidate", "keys", "ids", "files"]);
+const timeline = { db: null, data: null, loading: false, error: "", mode: "events", rows: [], nodeOf: new Map(), frame: 0, fields: [], page: 0 };
+
+function timelineOpen() { return !$("timeline-panel").classList.contains("collapsed"); }
+
+function toggleTimeline(open) {
+  const panel = $("timeline-panel");
+  const willOpen = open ?? panel.classList.contains("collapsed");
+  panel.classList.toggle("collapsed", !willOpen);
+  $("btn-toggle-timeline").setAttribute("aria-expanded", String(willOpen));
+  if (willOpen) { loadTimeline(); scheduleTimeline(); }
+}
+
+// A (re)loaded case (also after an analysis step) fetches its rows again
+function resetTimeline() {
+  timeline.db = state.db;
+  timeline.data = null;
+  timeline.error = "";
+  timeline.page = 0;
+  if (timelineOpen()) loadTimeline();
+}
+
+async function loadTimeline() {
+  const db = state.db;
+  if (!db || timeline.loading || (timeline.data && timeline.db === db)) return;
+  timeline.loading = true;
+  timeline.error = "";
+  scheduleTimeline();
+  try {
+    const data = await api(`/api/timeline?db=${encodeURIComponent(db)}`);
+    if (db !== state.db) return;
+    timeline.db = db;
+    timeline.data = data;
+  } catch (err) {
+    if (db === state.db) timeline.error = `Timeline unavailable: ${err.message}`;
+  } finally {
+    timeline.loading = false;
+    if (db !== state.db) loadTimeline(); else scheduleTimeline();
+  }
+}
+
+function setTimelineMode(mode) {
+  timeline.mode = mode;
+  timeline.page = 0;
+  document.querySelectorAll("#timeline-tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === mode)));
+  scheduleTimeline();
+}
+
+function setTimelinePage(page) {
+  timeline.page = page;
+  $("timeline-scroll").scrollTop = 0;
+  scheduleTimeline();
+}
+
+function scheduleTimeline() {
+  if (timeline.frame) return;
+  timeline.frame = requestAnimationFrame(() => { timeline.frame = 0; renderGraphCount(); renderTimeline(); });
+}
+
+// Status bar: nodes / relationships shown in the active graph (full case or query
+// result) after the label, relationship and time filters, "shown/total" when filtered
+function renderGraphCount() {
+  const g = state.graph, out = $("graph-count");
+  if (!g) { out.textContent = ""; return; }
+  let nodes = 0, edges = 0;
+  g.forEachNode((id) => { if (!nodeHidden(id)) nodes++; });
+  g.forEachEdge((id, a, s, t) => {
+    if (!state.hiddenTypes.has(a.relType) && !nodeHidden(s) && !nodeHidden(t)) edges++;
+  });
+  const part = (n, total, noun) => `${n === total ? "" : `${n.toLocaleString()}/`}${total.toLocaleString()} ${noun}`;
+  out.textContent = `${state.view === "query" ? "Query result: " : ""}${part(nodes, g.order, "nodes")}, ${part(edges, g.size, "relationships")}`;
+}
+
+// Rows of the shown nodes, in the output order (by time), for both tabs: low-level
+// events (Event nodes) and high-level events (HighLevelEvent nodes)
+function timelineRows() {
+  const g = state.graph, data = timeline.data;
+  const nodeOf = { events: new Map(), hles: new Map() };
+  if (!g || !data || timeline.db !== state.db) return { nodeOf, events: [], hles: [] };
+  g.forEachNode((id, a) => {
+    if (nodeHidden(id)) return;
+    if (a.isEvent && a.props.event_id != null) nodeOf.events.set(Number(a.props.event_id), id);
+    else if (a.nodeLabel === "HighLevelEvent" && a.props.hle_id != null) nodeOf.hles.set(Number(a.props.hle_id), id);
+  });
+  return {
+    nodeOf,
+    events: data.events.filter((row) => nodeOf.events.has(Number(row.id))),
+    hles: data.hles.filter((row) => nodeOf.hles.has(Number(row.id))),
+  };
+}
+
+function tlText(v) {
+  if (v === null || v === undefined) return "";
+  return typeof v === "object" ? JSON.stringify(v) : String(v);
+}
+
+function renderTimeline() {
+  const data = timeline.db === state.db ? timeline.data : null;
+  const hlesAvailable = Boolean(data && data.hles.length);
+  if (!hlesAvailable && timeline.mode === "hles" && data) { setTimelineMode("events"); return; }
+  const hleBtn = document.querySelector('#timeline-tabs [data-mode="hles"]');
+  hleBtn.disabled = Boolean(data) && !hlesAvailable;
+  hleBtn.title = !data || hlesAvailable ? "High-level events shown in the graph" : "Needs event reconstruction first";
+  renderTimelineExport();
+
+  const all = timelineRows();
+  const rows = all[timeline.mode];
+  timeline.rows = rows;
+  timeline.nodeOf = all.nodeOf[timeline.mode];
+  document.querySelectorAll("#timeline-tabs .tab-count").forEach((span) => {
+    const k = span.dataset.count;
+    span.textContent = data && data[k].length ? `${all[k].length.toLocaleString()}/${data[k].length.toLocaleString()}` : "";
+  });
+  const noun = timeline.mode === "hles" ? "high-level events" : "low-level events";
+  if (!timelineOpen()) return;
+
+  const hint = $("timeline-hint");
+  hint.classList.toggle("error", Boolean(timeline.error));
+  hint.textContent = !state.db ? "Open a case to see its timeline."
+    : timeline.error ? timeline.error
+    : !data ? "Loading timeline…"
+    : rows.length === 0 ? `No ${noun} shown in the graph.` : "";
+  hint.hidden = !hint.textContent;
+
+  const fields = !data ? [] : timeline.mode === "hles" ? data.grouped_fields : data.fields;
+  if (fields.join() !== timeline.fields.join()) {
+    timeline.fields = fields;
+    const tr = el("tr");
+    fields.forEach((f) => { const th = el("th", "", f); th.style.width = `${TL_WIDTHS[f] || 160}px`; tr.append(th); });
+    $("timeline-thead").replaceChildren(tr);
+    $("timeline-table").style.width = `${fields.reduce((w, f) => w + (TL_WIDTHS[f] || 160), 0)}px`;
+  }
+  $("timeline-scroll").hidden = !rows.length;
+
+  // At most TL_PAGE rows at once, with pages for the rest (a filter change keeps
+  // the page when it still exists)
+  const pages = Math.max(1, Math.ceil(rows.length / TL_PAGE));
+  timeline.page = Math.min(timeline.page, pages - 1);
+  const first = timeline.page * TL_PAGE, last = Math.min(rows.length, first + TL_PAGE);
+  $("timeline-pager").hidden = rows.length <= TL_PAGE;
+  $("timeline-range").textContent = rows.length
+    ? `${(first + 1).toLocaleString()}–${last.toLocaleString()} of ${rows.length.toLocaleString()}` : "";
+  $("btn-tl-prev").disabled = timeline.page === 0;
+  $("btn-tl-next").disabled = timeline.page >= pages - 1;
+
+  const selected = state.selected && state.selected.kind === "node" ? state.selected.id : null;
+  const out = [];
+  for (let i = first; i < last; i++) {
+    const row = rows[i];
+    const node = timeline.nodeOf.get(Number(row.id));
+    const tr = el("tr");
+    tr.dataset.node = node;
+    if (node === selected) tr.classList.add("selected");
+    for (const f of fields) {
+      const text = tlText(row[f]);
+      const td = el("td", TL_MONO.has(f) ? "mono" : "", text);
+      if (text.length > 20) td.title = text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
+      tr.append(td);
+    }
+    out.push(tr);
+  }
+  $("timeline-tbody").replaceChildren(...out);
+}
+
+// Show the selected node's row when it was picked in the graph (its page, then scroll)
+function revealTimelineRow(node) {
+  if (!timelineOpen()) return;
+  const i = timeline.rows.findIndex((row) => timeline.nodeOf.get(Number(row.id)) === node);
+  if (i < 0) return;
+  const page = Math.floor(i / TL_PAGE);
+  if (page !== timeline.page) { timeline.page = page; renderTimeline(); }
+  const tr = $("timeline-tbody").querySelector(`tr[data-node="${CSS.escape(node)}"]`);
+  if (tr) tr.scrollIntoView({ block: "nearest" });
+}
+
+// Export (all rows, not only the shown ones) follows the open tab
+function renderTimelineExport() {
+  const info = caseState.info;
+  const hles = timeline.mode === "hles";
+  const off = !state.db || !info || caseState.busy || (hles && info.stage !== "reconstructed");
+  const what = !info ? "" : hles ? "every high-level event, as the SigmaDFT _grouped output"
+    : info.stage === "imported" ? `all ${Number(info.rows).toLocaleString()} log lines, analysis fields "-"`
+    : "every detected event, as the SigmaDFT output";
+  for (const fmt of ["json", "csv"]) {
+    const btn = $(`btn-export-${fmt}`);
+    btn.disabled = off;
+    btn.title = what ? `Download ${what} (${fmt.toUpperCase()})` : "Open a case first";
+  }
+}
+
+function bindTimeline() {
+  $("btn-toggle-timeline").addEventListener("click", () => toggleTimeline());
+  // A tab opens the drawer on that tab; the open tab again closes it
+  document.querySelectorAll("#timeline-tabs button").forEach((b) => b.addEventListener("click", () => {
+    if (b.disabled) return;
+    if (timelineOpen() && timeline.mode === b.dataset.mode) { toggleTimeline(false); return; }
+    if (timeline.mode !== b.dataset.mode) setTimelineMode(b.dataset.mode);
+    if (!timelineOpen()) toggleTimeline(true);
+  }));
+  $("btn-tl-prev").addEventListener("click", () => setTimelinePage(timeline.page - 1));
+  $("btn-tl-next").addEventListener("click", () => setTimelinePage(timeline.page + 1));
+  $("btn-export-json").addEventListener("click", () => exportCase("json", timeline.mode));
+  $("btn-export-csv").addEventListener("click", () => exportCase("csv", timeline.mode));
+  $("timeline-tbody").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-node]");
+    if (tr && state.graph && state.graph.hasNode(tr.dataset.node)) selectNode(tr.dataset.node);
+  });
 }
 
 function clearSelection() {
@@ -1883,10 +2120,12 @@ function clearSelection() {
 }
 
 function init() {
-  $("db-select").addEventListener("change", loadGraph);
-  $("btn-reload").addEventListener("click", loadGraph);
+  $("btn-case").addEventListener("click", () => {
+    loadDatabases().catch((err) => setStatus(`${err.message}. Change it in Settings > Database.`, true));
+  });
+  $("btn-reload").addEventListener("click", () => loadGraph());
   $("btn-layout").addEventListener("click", () => (state.layout ? stopLayout() : startLayout()));
-  $("btn-fit").addEventListener("click", () => state.renderer && state.renderer.getCamera().animatedReset());
+  $("btn-fit").addEventListener("click", fitVisible);
   document.querySelectorAll("#color-mode button").forEach((btn) => btn.addEventListener("click", () => setColorMode(btn.dataset.mode)));
   document.querySelectorAll("#theme-mode button").forEach((btn) => btn.addEventListener("click", () => applyTheme(btn.dataset.theme)));
   applyTheme(document.documentElement.dataset.theme);
@@ -1900,6 +2139,12 @@ function init() {
   bindCasePicker();
   bindNewCase();
   renderCase();
+  bindAnalysis();
+  // Footer: About dialog (Esc, Close or a click on the backdrop closes it)
+  $("btn-about").addEventListener("click", () => $("about-dialog").showModal());
+  $("btn-about-close").addEventListener("click", () => $("about-dialog").close());
+  $("about-dialog").addEventListener("click", (e) => { if (e.target === $("about-dialog")) $("about-dialog").close(); });
+  bindTimeline();
   // Collapsible sidebar sections: each header opens/closes the panel it controls
   document.querySelectorAll("#sidebar .section-toggle").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1911,8 +2156,9 @@ function init() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); toggleDrawer(); return; }
-    if ($("db-dialog").open || $("case-dialog").open || $("new-case-dialog").open) return; // dialogs handle their own Esc
+    if ($("db-dialog").open || $("case-dialog").open || $("new-case-dialog").open || $("about-dialog").open || $("settings-dialog").open) return; // dialogs handle their own Esc
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    if (e.key === "Escape" && !$("analysis-panel").hidden) { setAnalysisOpen(false); $("btn-analysis").focus(); return; }
     if (e.key === "Escape" && !typing) clearSelection();
   });
   $("opt-labels").addEventListener("change", (e) => state.renderer && state.renderer.setSetting("renderLabels", e.target.checked));
@@ -1945,7 +2191,6 @@ function init() {
   ex.addEventListener("change", () => { if (ex.value) $("cypher").value = ex.value; ex.value = ""; });
   $("btn-run").addEventListener("click", runCypher);
   $("cypher").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runCypher(); });
-  $("btn-show-result").addEventListener("click", showResultAsGraph);
   $("btn-back").addEventListener("click", backToFull);
   $("btn-toggle-cypher").addEventListener("click", () => toggleDrawer());
 

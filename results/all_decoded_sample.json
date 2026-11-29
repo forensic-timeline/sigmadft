@@ -1315,6 +1315,19 @@
         }
     },
     "35": {
+        "id": 36,
+        "date_time_min": "2025-04-29T05:28:24.000000+00:00",
+        "date_time_max": "2025-04-29T05:28:24.000000+00:00",
+        "evidence_message": "[sshd] [942042]: Connection closed by 243.23.54.175 port 41316",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
+        "plugin": "LOG-Log File-text/syslog_traditional",
+        "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
+        "keys": "-"
+    },
+    "36": {
         "id": 37,
         "date_time_min": "2025-04-29T05:35:51.000000+00:00",
         "date_time_max": "2025-04-29T05:35:51.000000+00:00",
@@ -1337,7 +1350,7 @@
             "Service": "sshd"
         }
     },
-    "36": {
+    "37": {
         "id": 38,
         "date_time_min": "2025-04-29T05:35:51.000000+00:00",
         "date_time_max": "2025-04-29T05:35:51.000000+00:00",
@@ -1360,7 +1373,33 @@
             "Service": "systemd-logind"
         }
     },
-    "37": {
+    "38": {
+        "id": 39,
+        "date_time_min": "2025-04-29T05:35:52.000000+00:00",
+        "date_time_max": "2025-04-29T05:35:52.000000+00:00",
+        "evidence_message": "[sshd] [943610]: Disconnected from user root 243.23.54.175 port 37190",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
+        "plugin": "LOG-Log File-text/syslog_traditional",
+        "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
+        "keys": "-"
+    },
+    "39": {
+        "id": 40,
+        "date_time_min": "2025-04-29T05:39:25.000000+00:00",
+        "date_time_max": "2025-04-29T05:39:25.000000+00:00",
+        "evidence_message": "[sshd] [944407]: Received disconnect from 243.23.54.175 port 34402:11: disconnected by user",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
+        "plugin": "LOG-Log File-text/syslog_traditional",
+        "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
+        "keys": "-"
+    },
+    "40": {
         "id": 41,
         "date_time_min": "2025-04-29T05:46:59.000000+00:00",
         "date_time_max": "2025-04-29T05:46:59.000000+00:00",
@@ -1395,7 +1434,7 @@
             "User_Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) Chrome/155.155.155.155 Safari/537.36"
         }
     },
-    "38": {
+    "41": {
         "id": 42,
         "date_time_min": "2025-04-29T05:47:14.000000+00:00",
         "date_time_max": "2025-04-29T05:47:14.000000+00:00",
@@ -1435,7 +1474,7 @@
             "User_Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) Chrome/155.155.155.155 Safari/537.36"
         }
     },
-    "39": {
+    "42": {
         "id": 43,
         "date_time_min": "2025-04-29T06:05:31.000000+00:00",
         "date_time_max": "2025-04-29T06:05:31.000000+00:00",
@@ -1468,7 +1507,7 @@
             "Remote_Host": ""
         }
     },
-    "40": {
+    "43": {
         "id": 44,
         "date_time_min": "2025-04-29T06:05:31.000000+00:00",
         "date_time_max": "2025-04-29T06:05:31.000000+00:00",
@@ -1491,7 +1530,7 @@
             "Service": "passwd"
         }
     },
-    "41": {
+    "44": {
         "id": 45,
         "date_time_min": "2025-04-29T06:05:32.000000+00:00",
         "date_time_max": "2025-04-29T06:05:32.000000+00:00",
@@ -1519,7 +1558,59 @@
             "Service": "systemd"
         }
     },
-    "42": {
+    "45": {
+        "id": 46,
+        "date_time_min": "2025-04-29T06:05:33.000000+00:00",
+        "date_time_max": "2025-04-29T06:05:33.000000+00:00",
+        "evidence_message": "[dbus-daemon  pid: 898] [system] Reloaded configuration",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
+        "plugin": "LOG-Log File-text/syslog_traditional",
+        "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
+        "keys": "-"
+    },
+    "46": {
+        "id": 47,
+        "date_time_min": "2025-04-29T06:05:34.000000+00:00",
+        "date_time_max": "2025-04-29T06:05:34.000000+00:00",
+        "evidence_message": "[dbus-daemon pid: 898] [system] Successfully activated service 'org.freedesktop.hostname1'",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
+        "plugin": "LOG-Log File-text/syslog_traditional",
+        "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
+        "keys": "-"
+    },
+    "47": {
+        "id": 48,
+        "date_time_min": "2025-04-29T06:05:35.000000+00:00",
+        "date_time_max": "2025-04-29T06:05:35.000000+00:00",
+        "evidence_message": "[05efi] debug: Not on UEFI platform",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
+        "plugin": "LOG-Log File-text/syslog_traditional",
+        "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
+        "keys": "-"
+    },
+    "48": {
+        "id": 49,
+        "date_time_min": "2025-04-29T06:05:36.000000+00:00",
+        "date_time_max": "2025-04-29T06:05:36.000000+00:00",
+        "evidence_message": "[83haiku] debug: /dev/vda15 is not a BeFS partition: exiting",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
+        "plugin": "LOG-Log File-text/syslog_traditional",
+        "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
+        "keys": "-"
+    },
+    "49": {
         "id": 50,
         "date_time_min": "2025-04-29T06:05:37.000000+00:00",
         "date_time_max": "2025-04-29T06:05:37.000000+00:00",
@@ -1546,5 +1637,18 @@
             "Source_IP": "",
             "Service": "systemd"
         }
+    },
+    "50": {
+        "id": 51,
+        "date_time_min": "2025-04-29T06:05:38.000000+00:00",
+        "date_time_max": "2025-04-29T06:05:38.000000+00:00",
+        "evidence_message": "[CRON pid: 9852] pam_unix(cron:session): session closed for user root",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
+        "plugin": "LOG-Log File-text/syslog_traditional",
+        "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
+        "keys": "-"
     }
 }

@@ -112,10 +112,11 @@ def main(argv=None) -> int:
         # Case metadata (:Case node), read by the web app for analysis and export
         writer.set_case(cases.import_props(args.database, args.input, len(records), not args.no_decode))
         if sigmadft_events is not None:
-            print(f"SigmaDFT detections on events: {writer.annotate_events(sigmadft_events)} "
-                  f"({args.sigmadft})")
+            detected = writer.annotate_events(sigmadft_events)
+            print(f"SigmaDFT detections on events: {detected} "
+                  f"(+{len(sigmadft_events) - detected} unrecognized) ({args.sigmadft})")
             writer.set_case(cases.detection_props(cases.rule_source_from_name(args.sigmadft),
-                                                  len(sigmadft_events), args.sigmadft))
+                                                  detected, args.sigmadft))
         if grouped_events is not None:
             print_stats(f"High-level events ({grouped_file}):", writer.import_hle(grouped_events))
             writer.set_case(cases.reconstruction_props(len(grouped_events), grouped_file))
