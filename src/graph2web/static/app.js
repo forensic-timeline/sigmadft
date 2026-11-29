@@ -75,7 +75,8 @@ const state = {
   db: null,
   dbPrefix: "sigmadft-",  // only databases with this prefix are listed (from /api/connection)
   fullData: null,        // {nodes, edges} of the whole database
-  view: "full",          // "full" | "query"
+  view: "full",          // "full" | "query" (a Cypher result or the high-level event chain)
+  viewName: "",          // what the "query" view shows, e.g. "Query result"
   graph: null,
   renderer: null,
   layout: null,
@@ -237,7 +238,27 @@ function mute(hex, amount = 0.55) {
   return `rgb(${mixed.join(",")})`;
 }
 
+// Anomaly (Anomaly detection, graph icon): an Event / HighLevelEvent whose type
+// comes from a rule of level low, medium, high or critical (the highest level among
+// type_candidate, which is how SigmaDFT picks the type). A rule without a level
+// counts as an anomaly. Not anomaly: unrecognized, no type yet ("-"), informational
+// only, and every entity node (no type of its own).
+const LEVEL_RANK = { informational: 0, low: 1, medium: 2, high: 3, critical: 4 };
+
+function isAnomaly(labels, p) {
+  const event = labels.includes("Event"), hle = labels.includes("HighLevelEvent");
+  if (!event && !hle) return false;
+  const type = event ? p.sigmadft_type : p.type;
+  if (!type || type === "-" || type === "unrecognized") return false;
+  let cand = event ? p.sigmadft_type_candidate : p.type_candidate;
+  if (typeof cand === "string") { try { cand = JSON.parse(cand); } catch (_) { cand = null; } }
+  const levels = cand && typeof cand === "object" ? Object.values(cand).map((c) => c && c.level) : [];
+  if (!levels.length || levels.some((l) => !(l in LEVEL_RANK))) return true;   // a rule without a level
+  return Math.max(...levels.map((l) => LEVEL_RANK[l])) > LEVEL_RANK.informational;
+}
+
 function nodeColor(attrs) {
+  if (state.colorMode === "anomaly") return attrs.anomaly ? T.palette[7] : T.other;   // two colors only
   let color;
   if (state.colorMode === "community") {
     const slot = state.communityColor.get(attrs.community);
@@ -273,6 +294,7 @@ function buildGraph(data) {
       nodeLabel: label,
       isEvent: n.labels.includes("Event"),
       detected: n.labels.includes("Detected"),
+      anomaly: isAnomaly(n.labels, n.props),
       x: Math.random() * 100,
       y: Math.random() * 100,
     });
@@ -319,6 +341,7 @@ function buildGraph(data) {
     edgeReducer,
   });
   bindRendererEvents();
+  renderRotation(0);   // a new renderer starts unrotated
   renderFilters();
   renderDetails();
   startLayout(Math.min(2500 + graph.order * 4, 20000));
@@ -396,7 +419,24 @@ function computeCommunities() {
   state.communities.slice(0, PALETTE_SIZE).forEach((c, i) => state.communityColor.set(c.id, i));
 }
 
+function renderAnomalyLegend() {
+  const section = $("anomaly-section");
+  section.hidden = state.colorMode !== "anomaly" || !state.graph;
+  if (section.hidden) return;
+  let yes = 0, no = 0;
+  state.graph.forEachNode((id, a) => { if (a.anomaly) yes++; else no++; });
+  const row = (color, name, n) => {
+    const li = el("li");
+    const sw = el("span", "swatch");
+    sw.style.background = color;
+    li.append(sw, el("span", "name", name), el("span", "count", n.toLocaleString()));
+    return li;
+  };
+  $("anomaly-legend").replaceChildren(row(T.palette[7], "Anomaly", yes), row(T.other, "Not anomaly", no));
+}
+
 function renderCommunityLegend() {
+  renderAnomalyLegend();
   const section = $("community-section");
   section.hidden = state.colorMode !== "community";
   if (section.hidden) return;
@@ -630,20 +670,75 @@ function fitVisible() {
     yMin = Math.min(yMin, p.y); yMax = Math.max(yMax, p.y);
     n++;
   });
-  if (!n) { r.getCamera().animatedReset(); return; }
   const cam = r.getCamera();
-  const x = (xMin + xMax) / 2, y = (yMin + yMax) / 2;
-  // Pixel size of the shown nodes at ratio 1; the viewport scales with 1 / ratio
-  const atOne = { cameraState: { x, y, angle: cam.angle, ratio: 1 } };
-  const a = r.framedGraphToViewport({ x: xMin, y: yMin }, atOne);
-  const b = r.framedGraphToViewport({ x: xMax, y: yMax }, atOne);
+  if (!n) { cam.animate({ x: 0.5, y: 0.5, ratio: 1 }, { duration: 300 }); return; }   // keeps the angle
+  // Screen box of the shown nodes at ratio 1 with the current rotation (every node is
+  // projected: with an angle, the corners of the unrotated box would cut the graph)
+  const atOne = { cameraState: { x: (xMin + xMax) / 2, y: (yMin + yMax) / 2, angle: cam.angle, ratio: 1 } };
+  let vxMin = Infinity, vxMax = -Infinity, vyMin = Infinity, vyMax = -Infinity;
+  g.forEachNode((id, a) => {
+    if (nodeHidden(id)) return;
+    const v = r.framedGraphToViewport(r.normalizationFunction({ x: a.x, y: a.y }), atOne);
+    vxMin = Math.min(vxMin, v.x); vxMax = Math.max(vxMax, v.x);
+    vyMin = Math.min(vyMin, v.y); vyMax = Math.max(vyMax, v.y);
+  });
   const { width, height } = r.getDimensions();
   const pad = 40;
-  let ratio = Math.max(Math.abs(b.x - a.x) / Math.max(1, width - 2 * pad),
-                       Math.abs(b.y - a.y) / Math.max(1, height - 2 * pad));
+  // The result banner (query / high-level event chain) covers the top: keep the graph below it
+  const banner = $("view-banner");
+  const padTop = banner.hidden ? pad : Math.max(pad, banner.offsetTop + banner.offsetHeight + 12);
+  let ratio = Math.max((vxMax - vxMin) / Math.max(1, width - 2 * pad),
+                       (vyMax - vyMin) / Math.max(1, height - padTop - pad));
   const minRatio = r.getSetting("minCameraRatio") || 0.02;
   ratio = Math.max(ratio, minRatio, 0.02);
+  // Box center on screen = middle of the free area, (padTop - pad) / 2 below the screen center
+  const shift = ((padTop - pad) / 2) * ratio;
+  const { x, y } = r.viewportToFramedGraph({ x: (vxMin + vxMax) / 2, y: (vyMin + vyMax) / 2 - shift }, atOne);
   cam.animate({ x, y, ratio }, { duration: 300 });
+}
+
+// ---------------------------------------------------------------------------
+// Rotation of the graph view (camera angle; node positions and the layout are not
+// touched). The rotate button under Fit opens a slider (-180..180 degrees,
+// positive = clockwise). A new graph (case load, reload, query result) starts at 0.
+// ---------------------------------------------------------------------------
+function rotationDeg() {
+  return state.renderer ? Math.round((state.renderer.getCamera().angle * 180) / Math.PI) : 0;
+}
+
+function setRotation(deg) {
+  deg = Math.max(-180, Math.min(180, Math.round(deg)));
+  if (state.renderer) state.renderer.getCamera().setState({ angle: (deg * Math.PI) / 180 });
+  renderRotation(deg);
+}
+
+function renderRotation(deg = rotationDeg()) {
+  $("rotate-angle").value = String(deg);
+  $("rotate-angle-val").textContent = `${deg}°`;
+  $("btn-rotate-reset").disabled = deg === 0;
+  const btn = $("btn-rotate");
+  btn.classList.toggle("rotated", deg !== 0);
+  btn.title = deg === 0 ? "Rotate the graph view" : `Rotate the graph view (now ${deg}°)`;
+  btn.querySelector("svg").style.transform = deg ? `rotate(${deg}deg)` : "";
+}
+
+function setRotatePanel(open) {
+  $("rotate-panel").hidden = !open;
+  $("btn-rotate").setAttribute("aria-expanded", String(open));
+  if (open) $("rotate-angle").focus();
+}
+
+function bindRotate() {
+  $("btn-rotate").addEventListener("click", () => setRotatePanel($("rotate-panel").hidden));
+  $("rotate-angle").addEventListener("input", (e) => setRotation(Number(e.target.value)));
+  $("btn-rotate-reset").addEventListener("click", () => { setRotation(0); $("rotate-angle").focus(); });
+  $("rotate-panel").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); setRotatePanel(false); $("btn-rotate").focus(); }
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if ($("rotate-panel").hidden || $("rotate-panel").contains(e.target) || $("btn-rotate").contains(e.target)) return;
+    setRotatePanel(false);
+  });
 }
 
 function startLayout(autoStopMs) {
@@ -724,7 +819,8 @@ function renderFilters() {
   }));
   const hint = $("node-hint");
   hint.textContent = `A ring marks events detected by SigmaDFT (${detected}); faded events were not detected.`
-    + (state.colorMode === "community" ? " Colors show communities (legend on the graph, right)." : "");
+    + (state.colorMode === "community" ? " Colors show communities (legend on the graph, right)."
+      : state.colorMode === "anomaly" ? " Colors show anomaly or not (legend on the graph, right)." : "");
   renderCommunityLegend();
 
   const types = [...typeCounts.keys()].sort((a, b) => typeCounts.get(b) - typeCounts.get(a));
@@ -1444,6 +1540,7 @@ async function runCypher() {
       return;
     }
     state.view = "query";
+    state.viewName = "Query result";
     buildGraph(res);
     $("view-banner-text").textContent = `Query result: ${res.nodes.length.toLocaleString()} nodes, `
       + `${res.edges.length.toLocaleString()} relationships`;
@@ -1453,6 +1550,27 @@ async function runCypher() {
     say(err.message, true);
     setStatus("Query failed", true);
   }
+}
+
+// High-level event chain (Event reconstruction step, graph icon): every
+// HighLevelEvent node of the case and the FOLLOWED_BY relationships between them,
+// taken from the loaded case graph (no query; a lone HLE without FOLLOWED_BY stays).
+// Shown like a query result, with Back to full graph.
+function showHleChain() {
+  const d = state.fullData;
+  if (!d) return;
+  const nodes = d.nodes.filter((n) => n.labels.includes("HighLevelEvent"));
+  if (!nodes.length) { setStatus("No high-level events yet: run Event reconstruction first", true); return; }
+  const ids = new Set(nodes.map((n) => n.id));
+  const edges = d.edges.filter((e) => e.type === "FOLLOWED_BY" && ids.has(e.source) && ids.has(e.target));
+  state.view = "query";
+  state.viewName = "High-level event chain";
+  setAnalysisOpen(false);
+  buildGraph({ nodes, edges });
+  $("view-banner-text").textContent = `High-level event chain: ${nodes.length.toLocaleString()} high-level events, `
+    + `${edges.length.toLocaleString()} FOLLOWED_BY`;
+  $("view-banner").hidden = false;
+  setStatus(`High-level event chain: ${nodes.length} high-level events, ${edges.length} relationships`);
 }
 
 function backToFull() {
@@ -1804,6 +1922,10 @@ function renderCase() {
   $("btn-detect").textContent = detected ? "Run again" : "Run";
   $("btn-reconstruct").disabled = disabled || !detected;
   $("btn-reconstruct").textContent = reconstructed ? "Build again" : "Build high-level events";
+  $("btn-anomaly-color").disabled = !info || !detected || !state.graph;
+  if (state.colorMode === "anomaly" && info && !detected) setColorMode("label");   // nothing detected to color
+  // chain needs high-level events in the loaded case graph
+  $("btn-hle-chain").disabled = disabled || !reconstructed || !state.fullData;
 
   $("detect-status").textContent = !info ? "" : detected
     ? `${Number(info.detected_events).toLocaleString()} events detected with ${RULE_NAMES[info.rule_source] || "unknown rules"}, `
@@ -1996,6 +2118,8 @@ function bindNewCase() {
   $("new-case-dialog").addEventListener("click", (e) => { if (e.target === $("new-case-dialog")) $("new-case-dialog").close(); });
   $("btn-detect").addEventListener("click", () => runAnalysis("detect"));
   $("btn-reconstruct").addEventListener("click", () => runAnalysis("reconstruct"));
+  $("btn-hle-chain").addEventListener("click", showHleChain);
+  $("btn-anomaly-color").addEventListener("click", () => setColorMode(state.colorMode === "anomaly" ? "label" : "anomaly"));
 }
 
 // ---------------------------------------------------------------------------
@@ -2004,6 +2128,7 @@ function bindNewCase() {
 function setColorMode(mode) {
   state.colorMode = mode;
   document.querySelectorAll("#color-mode button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === mode)));
+  $("btn-anomaly-color").setAttribute("aria-pressed", String(mode === "anomaly"));
   if (!state.graph) return;
   applyColors();
   renderFilters();
@@ -2131,7 +2256,7 @@ function renderGraphCount() {
     if (!state.hiddenTypes.has(a.relType) && !nodeHidden(s) && !nodeHidden(t)) edges++;
   });
   const part = (n, total, noun) => `${n === total ? "" : `${n.toLocaleString()}/`}${total.toLocaleString()} ${noun}`;
-  out.textContent = `${state.view === "query" ? "Query result: " : ""}${part(nodes, g.order, "nodes")}, ${part(edges, g.size, "relationships")}`;
+  out.textContent = `${state.view === "query" ? `${state.viewName || "Query result"}: ` : ""}${part(nodes, g.order, "nodes")}, ${part(edges, g.size, "relationships")}`;
 }
 
 // Rows of the shown nodes, in the output order (by time), for both tabs: low-level
@@ -2209,7 +2334,8 @@ function exportActors(format) {
       .map((line) => line.map(cell).join(",")).join("\r\n") + "\r\n";
   }
   const name = state.db.startsWith(state.dbPrefix) ? state.db.slice(state.dbPrefix.length) : state.db;
-  const file = `actors_${state.view === "query" ? "query_" : ""}${name}.${format}`;
+  const prefix = state.view !== "query" ? "" : state.viewName === "High-level event chain" ? "hle_chain_" : "query_";
+  const file = `actors_${prefix}${name}.${format}`;
   const type = format === "json" ? "application/json" : "text/csv";
   const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
   const a = Object.assign(document.createElement("a"), { href: url, download: file });
@@ -2358,7 +2484,7 @@ function renderTimelineExport() {
   for (const fmt of ["json", "csv"]) {
     const btn = $(`btn-export-${fmt}`);
     btn.disabled = off;
-    btn.title = actorsMode ? `Download every actor of the ${state.view === "query" ? "query result" : "case graph"}, without the filters (${fmt.toUpperCase()})`
+    btn.title = actorsMode ? `Download every actor of the ${state.view === "query" ? (state.viewName || "query result").toLowerCase() : "case graph"}, without the filters (${fmt.toUpperCase()})`
       : what ? `Download ${what} (${fmt.toUpperCase()})` : "Open a case first";
   }
 }
@@ -2396,7 +2522,11 @@ function init() {
   });
   $("btn-reload").addEventListener("click", () => loadGraph());
   $("btn-layout").addEventListener("click", () => (state.layout ? stopLayout() : startLayout()));
-  $("btn-fit").addEventListener("click", fitVisible);
+  // Floating zoom buttons: same camera zoom as the mouse wheel, animated
+  $("btn-zoom-in").addEventListener("click", () => { if (state.renderer) state.renderer.getCamera().animatedZoom({ duration: 200 }); });
+  $("btn-zoom-out").addEventListener("click", () => { if (state.renderer) state.renderer.getCamera().animatedUnzoom({ duration: 200 }); });
+  $("btn-zoom-fit").addEventListener("click", fitVisible);
+  bindRotate();
   document.querySelectorAll("#color-mode button").forEach((btn) => btn.addEventListener("click", () => setColorMode(btn.dataset.mode)));
   document.querySelectorAll("#theme-mode button").forEach((btn) => btn.addEventListener("click", () => applyTheme(btn.dataset.theme)));
   applyTheme(document.documentElement.dataset.theme);

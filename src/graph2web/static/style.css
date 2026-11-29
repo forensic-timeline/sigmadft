@@ -298,6 +298,7 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 .step-row { display: flex; gap: 6px; margin-top: 6px; }
 .step-row select { flex: 1; min-width: 0; }
 .step-row button { padding: 3px 10px; font-size: var(--fs-sm); }
+.step-row .icon-btn { flex: none; width: 30px; padding: 0; margin-left: auto; }   /* graph button always at the right end */
 #view-panel { margin-top: 10px; }
 #sidebar h3 { font-size: var(--fs-sm); font-weight: 600; margin: 0 0 4px; color: var(--ink-soft); }
 .subsection + .subsection { margin-top: 14px; }
@@ -357,9 +358,38 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 }
 
 /* communities legend: floats over the graph's right edge (left of the inspector when it is open) */
+/* floating zoom buttons, bottom right of the graph (just above the status bar) */
+#zoom-controls {
+  position: absolute; z-index: 5; right: 10px; bottom: 10px; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+#zoom-controls button { width: 30px; height: 30px; border: 0; border-radius: 0; background: transparent; }
+#zoom-controls button + button { border-top: 1px solid var(--line); }
+#zoom-controls button:hover:not(:disabled) { background: var(--raised); color: var(--ink); }
+#btn-rotate.rotated { color: var(--ink); }
+#btn-rotate svg { transition: transform .12s; }
+@media (prefers-reduced-motion: reduce) { #btn-rotate svg { transition: none; } }
+/* rotation slider, left of the zoom buttons, level with the rotate button */
+#rotate-panel {
+  position: absolute; z-index: 6; right: 52px; bottom: 10px; display: flex; align-items: center; gap: 8px;
+  padding: 4px 6px 4px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12); font-size: var(--fs-sm);
+}
+#rotate-panel label { color: var(--ink-soft); }
+#rotate-angle { width: 180px; accent-color: var(--ink); padding: 0; border: 0; background: transparent; }
+#rotate-angle-val { min-width: 4.5ch; text-align: right; font-variant-numeric: tabular-nums; }
+#btn-rotate-reset { padding: 2px 8px; font-size: var(--fs-sm); }
+#anomaly-section {
+  position: absolute; z-index: 5; top: 10px; right: 10px; width: 260px; padding: 10px 10px 8px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+#anomaly-section .hint { max-width: none; }
+#btn-anomaly-color[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
 #community-section {
   position: absolute; z-index: 5; top: 10px; right: 10px; width: 260px;
-  max-height: calc(100% - 20px); overflow: auto; padding: 10px 10px 8px;
+  max-height: calc(100% - 160px); overflow: auto; padding: 10px 10px 8px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
 }

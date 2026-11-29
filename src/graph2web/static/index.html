@@ -39,7 +39,6 @@
         <button type="button" role="radio" aria-checked="false" data-mode="community">Community</button>
       </div>
       <button id="btn-layout" type="button" title="Run or stop the ForceAtlas2 layout">Run layout</button>
-      <button id="btn-fit" type="button" title="Fit the whole graph on screen">Fit</button>
     </div>
   </header>
 
@@ -120,16 +119,29 @@
           <button id="btn-back" type="button">Back to full graph</button>
         </div>
         <div id="graph" aria-label="Graph view"></div>
+        <div id="zoom-controls" role="group" aria-label="Zoom">
+          <button id="btn-zoom-in" type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="8" y1="3.5" x2="8" y2="12.5"/><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg></button>
+          <button id="btn-zoom-out" type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3.5" y1="8" x2="12.5" y2="8"/></svg></button>
+          <button id="btn-zoom-fit" type="button" class="icon-btn" aria-label="Fit graph" title="Fit the shown graph on screen"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5,6 2.5,2.5 6,2.5"/><polyline points="10,2.5 13.5,2.5 13.5,6"/><polyline points="13.5,10 13.5,13.5 10,13.5"/><polyline points="6,13.5 2.5,13.5 2.5,10"/></svg></button>
+          <button id="btn-rotate" type="button" class="icon-btn" aria-label="Rotate graph" aria-expanded="false" aria-controls="rotate-panel"
+                  title="Rotate the graph view"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 6.2A5.25 5.25 0 1 1 3 9.5"/><polyline points="2.75,2.75 2.75,6.5 6.5,6.5"/></svg></button>
+        </div>
+        <div id="rotate-panel" role="group" aria-label="Rotation" hidden>
+          <label for="rotate-angle">Rotate</label>
+          <input id="rotate-angle" type="range" min="-180" max="180" step="1" value="0">
+          <output id="rotate-angle-val" for="rotate-angle">0°</output>
+          <button id="btn-rotate-reset" type="button" title="Back to 0°" disabled>Reset</button>
+        </div>
         <section id="analysis-float">
           <button id="btn-analysis" type="button" aria-expanded="false" aria-controls="analysis-panel"
-                  title="Analysis steps for this case">Analysis <span id="analysis-total" class="total"></span><span class="caret" aria-hidden="true"></span></button>
+                  title="Analysis steps for this case"><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.75"/><line x1="10.5" y1="10.5" x2="14" y2="14"/><line x1="7" y1="4.75" x2="7" y2="7.5"/><line x1="7" y1="9.4" x2="7" y2="9.45"/></svg>Analysis <span id="analysis-total" class="total"></span><span class="caret" aria-hidden="true"></span></button>
           <div id="analysis-panel" role="dialog" aria-label="Analysis" hidden>
             <p id="case-empty" class="hint">Open a case, or make one with New case… in Choose a case (click Case in the top bar).</p>
             <div id="case-body" hidden>
               <dl id="case-facts" class="facts case-facts"></dl>
               <ol class="steps">
                 <li id="step-detect" class="step">
-                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-detect-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.75"/><line x1="10.5" y1="10.5" x2="14" y2="14"/><line x1="7" y1="4.75" x2="7" y2="7.5"/><line x1="7" y1="9.4" x2="7" y2="9.45"/></svg><span class="step-title">Anomaly detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
+                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-detect-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.25 14.5 13.5h-13z"/><line x1="8" y1="6.5" x2="8" y2="9.5"/><line x1="8" y1="11.6" x2="8" y2="11.65"/></svg><span class="step-title">Anomaly detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
                   <div id="step-detect-body" class="step-body" hidden>
                   <p id="detect-status" class="step-status"></p>
                   <div class="step-row">
@@ -140,6 +152,8 @@
                       <option value="sigma">Sigma rules</option>
                     </select>
                     <button id="btn-detect" type="button" title="Run SigmaDFT rules on every log line">Run</button>
+                    <button id="btn-anomaly-color" type="button" class="icon-btn" aria-pressed="false" aria-label="Color nodes by anomaly"
+                            title="Color nodes by anomaly: anomaly or not anomaly" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
                   </div>
                   </div>
                 </li>
@@ -149,6 +163,8 @@
                   <p id="reconstruct-status" class="step-status"></p>
                   <div class="step-row">
                     <button id="btn-reconstruct" type="button" title="Group adjacent detected events of the same type into high-level events">Build high-level events</button>
+                    <button id="btn-hle-chain" type="button" class="icon-btn" aria-label="Show the high-level event chain"
+                            title="Show the high-level event chain (high-level events linked by FOLLOWED_BY)" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
                   </div>
                   </div>
                 </li>
@@ -167,6 +183,12 @@
             <li>Query</li><li>Download</li><li>Build</li><li>Layout</li>
           </ol>
         </div>
+        <section id="anomaly-section" aria-label="Anomaly legend" hidden>
+          <h2>Anomaly</h2>
+          <ul id="anomaly-legend" class="legend"></ul>
+          <p class="hint">Anomaly: event or high-level event whose rule level is low, medium, high or critical (or has no level).
+            Not anomaly: unrecognized, informational only, and entities (IP, user, page, …).</p>
+        </section>
         <section id="community-section" aria-label="Communities legend" hidden>
           <h2>Communities <span id="community-total" class="total"></span></h2>
           <ul id="community-legend" class="legend"></ul>
