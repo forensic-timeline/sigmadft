@@ -29,7 +29,7 @@
     <button id="btn-reload" type="button" title="Load the database again from Neo4j">Reload</button>
 
     <div id="search-box">
-      <input id="search" type="search" placeholder="Search IP, user, event, type" autocomplete="off" aria-label="Search nodes">
+      <input id="search" type="search" placeholder="Search or filter (Enter): IP, user, event, type" autocomplete="off" aria-label="Search nodes">
       <ul id="search-results" hidden></ul>
     </div>
 
@@ -43,11 +43,18 @@
     </div>
   </header>
 
+  <div id="filter-bar" role="region" aria-label="Active filters">
+    <span class="filter-bar-title">Filters</span>
+    <ul id="filter-chips"></ul>
+    <span id="filter-empty">None active</span>
+    <button id="btn-filters-clear" type="button" title="Remove every active filter" hidden>Clear all</button>
+  </div>
+
   <main id="layout">
     <aside id="sidebar" aria-label="Time range, filters and settings">
       <section id="time-section">
         <h2><button id="btn-time" type="button" class="section-toggle" aria-expanded="true" aria-controls="time-panel"
-                    title="Show or hide the time range filter"><span class="caret" aria-hidden="true"></span>Time range <span id="time-total" class="total"></span></button></h2>
+                    title="Show or hide the time range filter"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><polyline points="8,4.5 8,8 10.5,9.5"/></svg>Time range <span id="time-total" class="total"></span></button></h2>
         <div id="time-panel">
           <div id="time-body">
             <svg id="time-hist" viewBox="0 0 224 56" preserveAspectRatio="none" role="img"
@@ -70,7 +77,7 @@
         </div>
       </section>
       <section id="view-section">
-        <h2><button type="button" class="section-toggle" aria-expanded="false" aria-controls="view-panel"><span class="caret" aria-hidden="true"></span>Filter view</button></h2>
+        <h2><button type="button" class="section-toggle" aria-expanded="false" aria-controls="view-panel"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="2,3 14,3 9.5,8.5 9.5,13 6.5,11.5 6.5,8.5"/></svg>Filter view</button></h2>
         <div id="view-panel" hidden>
           <div class="subsection">
             <h3>Nodes <span id="node-total" class="total"></span></h3>
@@ -100,6 +107,7 @@
       <div class="sidebar-foot">
         <button id="btn-settings" type="button" class="menu-item" aria-haspopup="dialog" aria-controls="settings-dialog"
                 title="Database connection and theme">
+          <svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M3.58 12.42l1.06-1.06M11.36 4.64l1.06-1.06"/><circle cx="8" cy="8" r="4.75"/></svg>
           <span class="menu-name">Settings</span>
         </button>
       </div>
@@ -121,7 +129,8 @@
               <dl id="case-facts" class="facts case-facts"></dl>
               <ol class="steps">
                 <li id="step-detect" class="step">
-                  <h3><span class="step-mark" aria-hidden="true">1</span>Anomaly detection</h3>
+                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-detect-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.75"/><line x1="10.5" y1="10.5" x2="14" y2="14"/><line x1="7" y1="4.75" x2="7" y2="7.5"/><line x1="7" y1="9.4" x2="7" y2="9.45"/></svg><span class="step-title">Anomaly detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
+                  <div id="step-detect-body" class="step-body" hidden>
                   <p id="detect-status" class="step-status"></p>
                   <div class="step-row">
                     <label for="rule-source" class="sr-only">Rule source</label>
@@ -132,12 +141,15 @@
                     </select>
                     <button id="btn-detect" type="button" title="Run SigmaDFT rules on every log line">Run</button>
                   </div>
+                  </div>
                 </li>
                 <li id="step-reconstruct" class="step">
-                  <h3><span class="step-mark" aria-hidden="true">2</span>Event reconstruction</h3>
+                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-reconstruct-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="8,2 14,5 8,8 2,5"/><polyline points="2,8 8,11 14,8"/><polyline points="2,11 8,14 14,11"/></svg><span class="step-title">Event reconstruction</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
+                  <div id="step-reconstruct-body" class="step-body" hidden>
                   <p id="reconstruct-status" class="step-status"></p>
                   <div class="step-row">
                     <button id="btn-reconstruct" type="button" title="Group adjacent detected events of the same type into high-level events">Build high-level events</button>
+                  </div>
                   </div>
                 </li>
               </ol>
@@ -168,13 +180,15 @@
         <div class="timeline-head">
           <button id="btn-toggle-timeline" type="button" class="drawer-toggle" aria-expanded="false" aria-controls="timeline-body"
                   title="Open or close the timeline of the nodes shown in the graph">
-            <span class="caret" aria-hidden="true"></span>Timeline
+            <span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="4" x2="14" y2="4"/><line x1="6" y1="8" x2="14" y2="8"/><line x1="6" y1="12" x2="14" y2="12"/><line x1="2.5" y1="4" x2="2.55" y2="4"/><line x1="2.5" y1="8" x2="2.55" y2="8"/><line x1="2.5" y1="12" x2="2.55" y2="12"/></svg>Timeline
           </button>
           <div id="timeline-tabs" role="tablist" aria-label="Timeline rows">
             <button type="button" role="tab" aria-selected="true" aria-controls="timeline-body" data-mode="events"
                     title="Low-level events (log lines) shown in the graph">Low-level events <span class="tab-count" data-count="events"></span></button>
             <button type="button" role="tab" aria-selected="false" aria-controls="timeline-body" data-mode="hles"
                     title="High-level events shown in the graph">High-level events <span class="tab-count" data-count="hles"></span></button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="timeline-body" data-mode="actors"
+                    title="IP addresses and users shown in the graph, with the events they performed">Actors <span class="tab-count" data-count="actors"></span></button>
           </div>
           <div class="timeline-export" role="group" aria-label="Export all rows of the open tab">
             <span>Export all</span>
@@ -207,7 +221,7 @@
 
   <section id="cypher-panel" aria-labelledby="cypher-title">
     <div class="cypher-head">
-      <h2 id="cypher-title">Manual query</h2>
+      <h2 id="cypher-title"><button id="btn-cypher-title" type="button" class="drawer-toggle" aria-expanded="false" aria-controls="cypher-body" title="Hide or show the query editor (Ctrl+K)"><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><polyline points="4.5,6 6.5,8 4.5,10"/><line x1="8" y1="10.25" x2="11.5" y2="10.25"/></svg>Manual query</button></h2>
       <span class="readonly">read-only Cypher</span>
       <select id="cypher-examples" aria-label="Example queries">
         <option value="">Example queries</option>

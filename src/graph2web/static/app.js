@@ -82,6 +82,8 @@ const state = {
   layoutTimer: null,
   hiddenLabels: new Set(),
   hiddenTypes: new Set(),
+  keywords: [],          // keyword filters from the search box (AND, case-insensitive)
+  keywordHidden: new Set(), // node ids hidden by the keyword filters
   hovered: null,
   selected: null,        // {kind: "node"|"edge", id}
   neighbors: new Set(),
@@ -295,6 +297,7 @@ function buildGraph(data) {
   applySizes();
   computeCommunities();
   applyColors();
+  computeKeywordHidden();
   initTime();
 
   const big = graph.size > 20000;
@@ -440,7 +443,21 @@ function applyColors() {
 // Reducers (filtering + highlight)
 // ---------------------------------------------------------------------------
 function nodeHidden(id) {
-  return state.time.hidden.has(id) || state.hiddenLabels.has(state.graph.getNodeAttribute(id, "nodeLabel"));
+  return state.time.hidden.has(id) || state.keywordHidden.has(id)
+    || state.hiddenLabels.has(state.graph.getNodeAttribute(id, "nodeLabel"));
+}
+
+// Drop the hover / selection when a filter change hid it
+function dropHiddenFocus() {
+  const g = state.graph;
+  if (!g) return;
+  const s = state.selected;
+  if (s && s.kind === "node" && (!g.hasNode(s.id) || nodeHidden(s.id))) state.selected = null;
+  else if (s && s.kind === "edge" && (!g.hasEdge(s.id) || nodeHidden(g.source(s.id)) || nodeHidden(g.target(s.id))
+      || state.hiddenTypes.has(g.getEdgeAttribute(s.id, "relType")))) state.selected = null;
+  if (state.hovered && (!g.hasNode(state.hovered) || nodeHidden(state.hovered))) state.hovered = null;
+  updateNeighbors();
+  renderDetails();
 }
 
 function focusNode() {
@@ -725,6 +742,7 @@ function filterItem(name, count, color, hiddenSet, max) {
   box.addEventListener("change", () => {
     if (box.checked) hiddenSet.delete(name); else hiddenSet.add(name);
     li.classList.toggle("off", !box.checked);
+    dropHiddenFocus();
     renderTime();
     refresh();
   });
@@ -838,6 +856,12 @@ function setTimeRange(range) {
   renderDetails();
   renderTime();
   refresh();
+}
+
+// Clear button, filter bar chip and Clear all: empty inputs, no time filter
+function clearTimeFilter() {
+  ["time-from", "time-to"].forEach((id) => { $(id).value = ""; $(id).removeAttribute("aria-invalid"); });
+  setTimeRange(null);
 }
 
 function binSpan(i) {
@@ -1005,10 +1029,7 @@ function bindTimeControls() {
   };
   $("btn-time-apply").addEventListener("click", apply);
   ["time-from", "time-to"].forEach((id) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); }));
-  $("btn-time-clear").addEventListener("click", () => {
-    ["time-from", "time-to"].forEach((id) => { $(id).value = ""; $(id).removeAttribute("aria-invalid"); });
-    setTimeRange(null);
-  });
+  $("btn-time-clear").addEventListener("click", clearTimeFilter);
   $("btn-time-zoom").addEventListener("click", () => {
     const t = state.time;
     if (!t.range) return;
@@ -1255,22 +1276,142 @@ function neighborList(id) {
 // ---------------------------------------------------------------------------
 // Search
 // ---------------------------------------------------------------------------
+function nodeText(a) {
+  // full caption too, so the keyword added by clicking a suggestion always matches its node
+  if (a.searchText === undefined) {
+    a.searchText = `${fullCaption(a.labels, a.props)} ${a.label} ${Object.values(a.props).join(" ")}`.toLowerCase();
+  }
+  return a.searchText;
+}
+
+// First row = add the typed text as a keyword filter (also Enter); other rows =
+// nodes that contain it (click = add the node's full name as the keyword, e.g. the
+// whole IP, then select the node; the node contains its name, so it stays visible)
 function runSearch() {
-  const q = $("search").value.trim().toLowerCase();
+  const raw = $("search").value.trim();
+  const q = raw.toLowerCase();
   const list = $("search-results");
   if (!q || !state.graph) { list.hidden = true; return; }
   const hits = [];
   state.graph.forEachNode((id, a) => {
     if (hits.length >= 50) return;
-    const text = `${a.label} ${Object.values(a.props).join(" ")}`.toLowerCase();
-    if (text.includes(q)) hits.push(id);
+    if (nodeText(a).includes(q)) hits.push(id);
   });
-  list.replaceChildren(...(hits.length ? hits.map((id) => {
+  const add = el("li", "node-link filter-add");
+  add.append(el("span", "text", `Filter graph by "${raw}"`), el("kbd", null, "Enter"));
+  add.title = "Keep only nodes containing this keyword (and the events / entities linked to them)";
+  add.addEventListener("click", () => addKeyword(raw));
+  list.replaceChildren(add, ...(hits.length ? hits.map((id) => {
     const li = nodeLink(id);
-    li.addEventListener("click", () => { list.hidden = true; });
+    const a = state.graph.getNodeAttributes(id);
+    li.addEventListener("click", (e) => {
+      e.stopImmediatePropagation();   // replaces nodeLink's own select-on-click
+      addKeyword(String(fullCaption(a.labels, a.props)));
+      if (nodeHidden(id)) state.selected = null; // other filters hide it (keywords are AND)
+      else selectNode(id);
+    }, { capture: true });
     return li;
-  }) : [el("li", "more", `No node matches "${$("search").value.trim()}"`)]));
+  }) : [el("li", "more", `No node matches "${raw}"`)]));
   list.hidden = false;
+}
+
+// ---------------------------------------------------------------------------
+// Keyword filter (search box, Enter). A node matches when its caption or a
+// property contains every keyword (case-insensitive). Shown: Events that match
+// or are linked to a matching entity (IP, User, Page, LogFile, ...); HLEs and
+// entities that match or are linked to a shown Event. Combined (AND) with the
+// label, relationship and time filters.
+// ---------------------------------------------------------------------------
+function computeKeywordHidden() {
+  const g = state.graph;
+  const kws = state.keywords.map((k) => k.toLowerCase());
+  const hidden = new Set();
+  if (g && kws.length) {
+    const timed = (a) => a.isEvent || a.nodeLabel === "HighLevelEvent";
+    const match = new Set();
+    g.forEachNode((id, a) => { const t = nodeText(a); if (kws.every((k) => t.includes(k))) match.add(id); });
+    const events = new Set();
+    g.forEachNode((id, a) => {
+      if (a.isEvent && (match.has(id) || g.someNeighbor(id, (n, na) => match.has(n) && !timed(na)))) events.add(id);
+    });
+    g.forEachNode((id, a) => {
+      if (a.isEvent ? !events.has(id) : !match.has(id) && !g.someNeighbor(id, (n) => events.has(n))) hidden.add(id);
+    });
+  }
+  state.keywordHidden = hidden;
+}
+
+function setKeywords(list) {
+  state.keywords = list;
+  computeKeywordHidden();
+  dropHiddenFocus();
+  renderTime();
+  refresh();
+}
+
+function addKeyword(raw) {
+  const k = raw.trim();
+  $("search").value = "";
+  $("search-results").hidden = true;
+  if (!k || !state.graph || state.keywords.some((x) => x.toLowerCase() === k.toLowerCase())) return;
+  setKeywords([...state.keywords, k]);
+}
+
+// ---------------------------------------------------------------------------
+// Active filter bar (under the top bar): one chip per active filter, x removes it
+// ---------------------------------------------------------------------------
+function filterChip(kind, value, title, onRemove, color) {
+  const li = el("li", "chip");
+  li.title = title;
+  if (color) { const sw = el("span", "swatch"); sw.style.background = color; li.append(sw); }
+  li.append(el("span", "chip-kind", kind), el("span", "chip-val", value));
+  const x = el("button", null, "×");
+  x.type = "button";
+  x.setAttribute("aria-label", `Remove filter: ${kind} ${value}`);
+  x.title = "Remove this filter";
+  x.addEventListener("click", onRemove);
+  li.append(x);
+  return li;
+}
+
+function afterViewFilter() {
+  if (state.graph) renderFilters();
+  dropHiddenFocus();
+  renderTime();
+  refresh();
+}
+
+function renderFilterBar() {
+  const chips = [];
+  const r = state.time.range;
+  if (r) {
+    const text = `${inputValue(r.from)} – ${inputValue(r.to)}`;
+    chips.push(filterChip("Time", text, `Time range (UTC): ${text}`, clearTimeFilter));
+  }
+  for (const k of state.keywords) {
+    chips.push(filterChip("Keyword", `"${k}"`, `Keyword: ${k}`,
+      () => setKeywords(state.keywords.filter((x) => x !== k))));
+  }
+  for (const l of state.hiddenLabels) {
+    chips.push(filterChip("Hidden node", l, `Nodes with label ${l} are hidden`,
+      () => { state.hiddenLabels.delete(l); afterViewFilter(); }, state.colorMode === "label" ? labelColor(l) : null));
+  }
+  for (const t of state.hiddenTypes) {
+    chips.push(filterChip("Hidden relationship", t, `Relationships ${t} are hidden`,
+      () => { state.hiddenTypes.delete(t); afterViewFilter(); }));
+  }
+  $("filter-chips").replaceChildren(...chips);
+  $("filter-empty").hidden = chips.length > 0;
+  $("btn-filters-clear").hidden = chips.length < 2;
+}
+
+function clearAllFilters() {
+  state.hiddenLabels.clear();
+  state.hiddenTypes.clear();
+  state.keywords = [];
+  computeKeywordHidden();
+  if (state.graph) renderFilters();
+  clearTimeFilter();   // recomputes, re-renders and refreshes
 }
 
 // ---------------------------------------------------------------------------
@@ -1495,7 +1636,6 @@ async function loadGraph(db = state.db) {
   showLoader(0, `Querying ${state.db}…`);
   loadCaseInfo();
   resetTimeline();
-  setAnalysisOpen(true); // every opened case starts with its analysis steps in view
   await document.fonts.ready;
   try {
     const data = await fetchGraph(state.db, abort.signal);
@@ -1508,6 +1648,7 @@ async function loadGraph(db = state.db) {
     renderCase();
     // A (re)loaded database starts without a time filter
     state.time.range = null;
+    state.keywords = [];
     $("time-from").value = "";
     $("time-to").value = "";
     state.view = "full";
@@ -1600,6 +1741,14 @@ function setAnalysisOpen(open) {
 }
 
 function bindAnalysis() {
+  // Analysis steps start closed; a click on the step title shows its status and buttons
+  document.querySelectorAll("#analysis-panel .step-toggle").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const open = btn.getAttribute("aria-expanded") !== "true";
+      btn.setAttribute("aria-expanded", String(open));
+      $(btn.getAttribute("aria-controls")).hidden = !open;
+    });
+  });
   $("btn-analysis").addEventListener("click", () => setAnalysisOpen($("analysis-panel").hidden));
   document.addEventListener("pointerdown", (e) => {
     if ($("analysis-panel").hidden || $("analysis-float").contains(e.target)) return;
@@ -1664,6 +1813,7 @@ function renderCase() {
     ? `${Number(info.hle_count).toLocaleString()} high-level events, ${shortTime(info.reconstructed_at)}.`
     : detected ? "Not run yet. Groups adjacent detected events of the same type." : "Needs anomaly detection first.";
   renderTimelineExport();
+  scheduleTimeline();   // tabs follow the stage (High-level events needs reconstruction)
 }
 
 // Poll a job until it ends; prefix = loader steps shown before the job's own (e.g. Upload)
@@ -1887,7 +2037,7 @@ function toggleDrawer(open) {
   const body = $("cypher-body");
   const willOpen = open ?? body.hidden;
   body.hidden = !willOpen;
-  $("btn-toggle-cypher").setAttribute("aria-expanded", String(willOpen));
+  ["btn-toggle-cypher", "btn-cypher-title"].forEach((id) => $(id).setAttribute("aria-expanded", String(willOpen)));
   if (willOpen) $("cypher").focus();
   else if (body.contains(document.activeElement)) $("btn-toggle-cypher").focus();
 }
@@ -1902,7 +2052,15 @@ const TL_PAGE = 100; // rows shown at once; the export has them all
 const TL_WIDTHS = {
   id: 64, date_time_min: 250, date_time_max: 250, evidence_message: 460, type_candidate: 260,
   type: 200, description: 280, category: 130, plugin: 150, files: 220, keys: 260, count: 64, ids: 180,
+  actor: 300, "anomaly activity": 150, "unrecognized activity": 170, "total activities": 150,
 };
+// Actors tab: IP addresses and users shown in the graph, with the shown events they
+// performed (same actor rule as log2graph: IP via REQUEST / CONNECT, User via PERFORMED;
+// a user reached by RUN_AS or RELATED_TO is a target, not an actor). Anomaly = event
+// detected by SigmaDFT, unrecognized = event of type "unrecognized".
+const ACTOR_FIELDS = ["actor", "anomaly activity", "unrecognized activity", "total activities"];
+const ACTOR_NUM = new Set(ACTOR_FIELDS.slice(1));
+const ACTOR_RELS = { IPAddress: new Set(["REQUEST", "CONNECT"]), User: new Set(["PERFORMED"]) };
 const TL_MONO = new Set(["evidence_message", "type_candidate", "keys", "ids", "files"]);
 const timeline = { db: null, data: null, loading: false, error: "", mode: "events", rows: [], nodeOf: new Map(), frame: 0, fields: [], page: 0 };
 
@@ -1959,7 +2117,7 @@ function setTimelinePage(page) {
 
 function scheduleTimeline() {
   if (timeline.frame) return;
-  timeline.frame = requestAnimationFrame(() => { timeline.frame = 0; renderGraphCount(); renderTimeline(); });
+  timeline.frame = requestAnimationFrame(() => { timeline.frame = 0; renderGraphCount(); renderFilterBar(); renderTimeline(); });
 }
 
 // Status bar: nodes / relationships shown in the active graph (full case or query
@@ -1994,6 +2152,77 @@ function timelineRows() {
   };
 }
 
+// unfiltered = every actor of the active graph, ignoring the filters (export)
+function actorRows(unfiltered = false) {
+  const hidden = unfiltered ? () => false : nodeHidden;
+  const typeHidden = unfiltered ? () => false : (t) => state.hiddenTypes.has(t);
+  const g = state.graph;
+  const rows = [];
+  let total = 0;
+  if (!g) return { rows, total };
+  const analysed = !caseState.info || caseState.info.stage !== "imported";   // "-" before detection
+  g.forEachNode((id, a) => {
+    const rels = ACTOR_RELS[a.nodeLabel];
+    if (!rels) return;
+    total += 1;
+    if (hidden(id)) return;
+    const seen = new Set();
+    let anomaly = 0, unrecognized = 0;
+    g.forEachOutEdge(id, (e, ea, s, t, sa, ta) => {
+      if (!rels.has(ea.relType) || typeHidden(ea.relType) || !ta.isEvent || hidden(t) || seen.has(t)) return;
+      seen.add(t);
+      if (ta.props.sigmadft_type === "unrecognized") unrecognized += 1;
+      else if (ta.detected) anomaly += 1;
+    });
+    rows.push({
+      node: id, kind: a.nodeLabel, actor: String(fullCaption(a.labels, a.props)),
+      "anomaly activity": analysed ? anomaly : "-",
+      "unrecognized activity": analysed ? unrecognized : "-",
+      "total activities": seen.size,
+    });
+  });
+  const n = (v) => (typeof v === "number" ? v : 0);
+  rows.sort((x, y) => n(y["anomaly activity"]) - n(x["anomaly activity"])
+    || y["total activities"] - x["total activities"] || x.actor.localeCompare(y.actor));
+  return { rows, total };
+}
+
+// Export of the Actors tab, made in the browser: every actor of the active graph
+// (the whole case, or the query result), not only the filtered ones, like the
+// other tabs' "Export all". JSON = {"0": {...}, ...} as the SigmaDFT output; CSV
+// with a header row. actor = raw value, actor_type = IPAddress | User.
+const ACTOR_EXPORT_FIELDS = ["actor", "actor_type", ...ACTOR_FIELDS.slice(1)];
+
+function exportActors(format) {
+  if (!state.graph || !state.db) return;
+  const rows = actorRows(true).rows.map((r) => {
+    const out = {};
+    for (const f of ACTOR_EXPORT_FIELDS) out[f] = f === "actor_type" ? r.kind : r[f];
+    return out;
+  });
+  let text;
+  if (format === "json") {
+    text = JSON.stringify(Object.fromEntries(rows.map((r, i) => [String(i), r])), null, 4);
+  } else {
+    const cell = (v) => { const s = String(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    text = [ACTOR_EXPORT_FIELDS, ...rows.map((r) => ACTOR_EXPORT_FIELDS.map((f) => r[f]))]
+      .map((line) => line.map(cell).join(",")).join("\r\n") + "\r\n";
+  }
+  const name = state.db.startsWith(state.dbPrefix) ? state.db.slice(state.dbPrefix.length) : state.db;
+  const file = `actors_${state.view === "query" ? "query_" : ""}${name}.${format}`;
+  const type = format === "json" ? "application/json" : "text/csv";
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: file });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setStatus(`Exported ${file} (${rows.length} actors)`);
+}
+
+// Graph node of a timeline row (actor rows carry it, event / HLE rows by id)
+function rowNode(row) { return row.node ?? timeline.nodeOf.get(Number(row.id)); }
+
 function tlText(v) {
   if (v === null || v === undefined) return "";
   return typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -2001,37 +2230,64 @@ function tlText(v) {
 
 function renderTimeline() {
   const data = timeline.db === state.db ? timeline.data : null;
-  const hlesAvailable = Boolean(data && data.hles.length);
-  if (!hlesAvailable && timeline.mode === "hles" && data) { setTimelineMode("events"); return; }
+  // High-level events exist only after event reconstruction: known from the case
+  // stage right away (the drawer may be closed, rows not fetched yet), else from the rows
+  const info = caseState.info;
+  const hlesAvailable = info && info.stage ? info.stage === "reconstructed" : Boolean(data && data.hles.length);
+  const hlesKnown = Boolean(info && info.stage) || Boolean(data);
+  if (hlesKnown && !hlesAvailable && timeline.mode === "hles") { setTimelineMode("events"); return; }
   const hleBtn = document.querySelector('#timeline-tabs [data-mode="hles"]');
-  hleBtn.disabled = Boolean(data) && !hlesAvailable;
-  hleBtn.title = !data || hlesAvailable ? "High-level events shown in the graph" : "Needs event reconstruction first";
+  hleBtn.disabled = hlesKnown && !hlesAvailable;
+  hleBtn.title = hleBtn.disabled ? "Needs event reconstruction first (Analysis, step 2)" : "High-level events shown in the graph";
   renderTimelineExport();
 
+  const mode = timeline.mode;
+  const actorsMode = mode === "actors";
   const all = timelineRows();
-  const rows = all[timeline.mode];
+  const actors = actorRows();
+  const rows = actorsMode ? actors.rows : all[mode];
   timeline.rows = rows;
-  timeline.nodeOf = all.nodeOf[timeline.mode];
+  timeline.nodeOf = actorsMode ? new Map() : all.nodeOf[mode];
+  // Tab counts come from the active graph (shown/total Event and HighLevelEvent
+  // nodes), so they show before /api/timeline is fetched (the drawer is closed)
+  const nodeCounts = { events: { shown: 0, total: 0 }, hles: { shown: 0, total: 0 } };
+  if (state.graph) state.graph.forEachNode((id, a) => {
+    const k = a.isEvent ? "events" : a.nodeLabel === "HighLevelEvent" ? "hles" : null;
+    if (!k) return;
+    nodeCounts[k].total += 1;
+    if (!nodeHidden(id)) nodeCounts[k].shown += 1;
+  });
   document.querySelectorAll("#timeline-tabs .tab-count").forEach((span) => {
     const k = span.dataset.count;
-    span.textContent = data && data[k].length ? `${all[k].length.toLocaleString()}/${data[k].length.toLocaleString()}` : "";
+    if (k === "actors") {
+      span.textContent = actors.total ? `${actors.rows.length.toLocaleString()}/${actors.total.toLocaleString()}` : "";
+      return;
+    }
+    const c = nodeCounts[k];
+    span.textContent = c.total ? `${c.shown.toLocaleString()}/${c.total.toLocaleString()}` : "";
   });
-  const noun = timeline.mode === "hles" ? "high-level events" : "low-level events";
+  const noun = mode === "hles" ? "high-level events" : actorsMode ? "IP addresses or users" : "low-level events";
   if (!timelineOpen()) return;
 
+  // Actors come from the graph itself, so they do not wait for /api/timeline
   const hint = $("timeline-hint");
-  hint.classList.toggle("error", Boolean(timeline.error));
+  const tlError = actorsMode ? "" : timeline.error;
+  hint.classList.toggle("error", Boolean(tlError));
   hint.textContent = !state.db ? "Open a case to see its timeline."
-    : timeline.error ? timeline.error
-    : !data ? "Loading timeline…"
+    : tlError ? tlError
+    : !data && !actorsMode ? "Loading timeline…"
     : rows.length === 0 ? `No ${noun} shown in the graph.` : "";
   hint.hidden = !hint.textContent;
 
-  const fields = !data ? [] : timeline.mode === "hles" ? data.grouped_fields : data.fields;
+  const fields = actorsMode ? ACTOR_FIELDS : !data ? [] : mode === "hles" ? data.grouped_fields : data.fields;
   if (fields.join() !== timeline.fields.join()) {
     timeline.fields = fields;
     const tr = el("tr");
-    fields.forEach((f) => { const th = el("th", "", f); th.style.width = `${TL_WIDTHS[f] || 160}px`; tr.append(th); });
+    fields.forEach((f) => {
+      const th = el("th", actorsMode && ACTOR_NUM.has(f) ? "num" : "", f);
+      th.style.width = `${TL_WIDTHS[f] || 160}px`;
+      tr.append(th);
+    });
     $("timeline-thead").replaceChildren(tr);
     $("timeline-table").style.width = `${fields.reduce((w, f) => w + (TL_WIDTHS[f] || 160), 0)}px`;
   }
@@ -2052,12 +2308,23 @@ function renderTimeline() {
   const out = [];
   for (let i = first; i < last; i++) {
     const row = rows[i];
-    const node = timeline.nodeOf.get(Number(row.id));
+    const node = rowNode(row);
     const tr = el("tr");
     tr.dataset.node = node;
     if (node === selected) tr.classList.add("selected");
     for (const f of fields) {
       const text = tlText(row[f]);
+      if (actorsMode) {
+        const td = el("td", ACTOR_NUM.has(f) ? "num" : "");
+        if (f === "actor") {
+          const sw = el("span", "swatch");
+          sw.style.background = state.graph.getNodeAttribute(node, "color");
+          td.append(sw, `${row.kind === "IPAddress" ? "IP" : "User"}: ${text}`);
+          td.title = `${row.kind}: ${text}`;
+        } else td.textContent = text;
+        tr.append(td);
+        continue;
+      }
       const td = el("td", TL_MONO.has(f) ? "mono" : "", text);
       if (text.length > 20) td.title = text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
       tr.append(td);
@@ -2070,7 +2337,7 @@ function renderTimeline() {
 // Show the selected node's row when it was picked in the graph (its page, then scroll)
 function revealTimelineRow(node) {
   if (!timelineOpen()) return;
-  const i = timeline.rows.findIndex((row) => timeline.nodeOf.get(Number(row.id)) === node);
+  const i = timeline.rows.findIndex((row) => rowNode(row) === node);
   if (i < 0) return;
   const page = Math.floor(i / TL_PAGE);
   if (page !== timeline.page) { timeline.page = page; renderTimeline(); }
@@ -2082,14 +2349,17 @@ function revealTimelineRow(node) {
 function renderTimelineExport() {
   const info = caseState.info;
   const hles = timeline.mode === "hles";
-  const off = !state.db || !info || caseState.busy || (hles && info.stage !== "reconstructed");
+  const actorsMode = timeline.mode === "actors";
+  const off = actorsMode ? !state.db || !state.graph
+    : !state.db || !info || caseState.busy || (hles && info.stage !== "reconstructed");
   const what = !info ? "" : hles ? "every high-level event, as the SigmaDFT _grouped output"
     : info.stage === "imported" ? `all ${Number(info.rows).toLocaleString()} log lines, analysis fields "-"`
     : "every detected event, as the SigmaDFT output";
   for (const fmt of ["json", "csv"]) {
     const btn = $(`btn-export-${fmt}`);
     btn.disabled = off;
-    btn.title = what ? `Download ${what} (${fmt.toUpperCase()})` : "Open a case first";
+    btn.title = actorsMode ? `Download every actor of the ${state.view === "query" ? "query result" : "case graph"}, without the filters (${fmt.toUpperCase()})`
+      : what ? `Download ${what} (${fmt.toUpperCase()})` : "Open a case first";
   }
 }
 
@@ -2104,8 +2374,9 @@ function bindTimeline() {
   }));
   $("btn-tl-prev").addEventListener("click", () => setTimelinePage(timeline.page - 1));
   $("btn-tl-next").addEventListener("click", () => setTimelinePage(timeline.page + 1));
-  $("btn-export-json").addEventListener("click", () => exportCase("json", timeline.mode));
-  $("btn-export-csv").addEventListener("click", () => exportCase("csv", timeline.mode));
+  const exportTab = (fmt) => (timeline.mode === "actors" ? exportActors(fmt) : exportCase(fmt, timeline.mode));
+  $("btn-export-json").addEventListener("click", () => exportTab("json"));
+  $("btn-export-csv").addEventListener("click", () => exportTab("csv"));
   $("timeline-tbody").addEventListener("click", (e) => {
     const tr = e.target.closest("tr[data-node]");
     if (tr && state.graph && state.graph.hasNode(tr.dataset.node)) selectNode(tr.dataset.node);
@@ -2182,9 +2453,11 @@ function init() {
   $("search").addEventListener("input", runSearch);
   $("search").addEventListener("keydown", (e) => {
     if (e.key === "Escape") $("search-results").hidden = true;
-    if (e.key === "Enter") { const first = $("search-results").querySelector("li"); if (first) first.click(); }
+    if (e.key === "Enter") addKeyword($("search").value);
   });
   document.addEventListener("click", (e) => { if (!$("search-box").contains(e.target)) $("search-results").hidden = true; });
+  $("btn-filters-clear").addEventListener("click", clearAllFilters);
+  renderFilterBar();
 
   const ex = $("cypher-examples");
   EXAMPLES.forEach(([name, q]) => ex.append(Object.assign(document.createElement("option"), { value: q, textContent: name })));
@@ -2193,6 +2466,7 @@ function init() {
   $("cypher").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) runCypher(); });
   $("btn-back").addEventListener("click", backToFull);
   $("btn-toggle-cypher").addEventListener("click", () => toggleDrawer());
+  $("btn-cypher-title").addEventListener("click", () => toggleDrawer());
 
   // Keep the WebGL canvas in sync with its container (panels resize it)
   new ResizeObserver(() => {
