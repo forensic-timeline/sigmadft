@@ -2637,6 +2637,7 @@ function scheduleTimeline() {
 // result) after the label, relationship and time filters, "shown/total" when filtered
 function renderGraphCount() {
   const g = state.graph, out = $("graph-count");
+  $("btn-export-graph").disabled = !g;
   if (!g) { out.textContent = ""; return; }
   let nodes = 0, edges = 0;
   g.forEachNode((id) => { if (!nodeHidden(id)) nodes++; });
@@ -3023,14 +3024,443 @@ function downloadTable(what, format, fields, rows, noun, viewPrefix = true) {
   const prefix = !viewPrefix || state.view !== "query" ? "" : state.viewName === "High-level event chain" ? "hle_chain_"
     : state.viewName === PATH_VIEW ? "path_" : state.viewName === SPLIT_VIEW ? "split_" : "query_";
   const file = `${what}_${prefix}${name}.${format}`;
-  const type = format === "json" ? "application/json" : "text/csv";
-  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  saveFile(file, text, format === "json" ? "application/json" : "text/csv");
+  setStatus(`Exported ${file} (${rows.length} ${noun})`);
+}
+
+function saveFile(file, text, type) {
+  saveBlob(file, new Blob([text], { type: `${type};charset=utf-8` }));
+}
+
+// ---------------------------------------------------------------------------
+// Export graph (status bar): GraphML of the shown graph (after every filter, in any
+// view) or of the whole case (all nodes and relationships loaded from Neo4j), made
+// in the browser (graphml.js). Node data = Neo4j id, labels, every property, plus,
+// when chosen, the layout and analysis attributes the browser holds: position,
+// size, color, anomaly, community, centrality, and whether the node is shown.
+// File graph_<case>.graphml.
+// ---------------------------------------------------------------------------
+// Names used by the export itself; a Neo4j property with one of these names is
+// written as neo4j_<name>
+const GRAPHML_RESERVED = new Set(["label", "labels", "node_type", "shown", "x", "y", "size", "color", "r", "g", "b",
+  "anomaly", "detected", "community", "degree", "degree_norm", "betweenness", "betweenness_norm", "pagerank",
+  "closeness", "closeness_norm"]);
+
+function colorRgb(color) {
+  const s = String(color || "");
+  if (s.startsWith("#")) {
+    const n = parseInt(s.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+  return m ? m.slice(1, 4).map(Number) : null;
+}
+
+function graphShownCounts() {
+  const g = state.graph;
+  let nodes = 0, edges = 0;
+  if (!g) return { nodes, edges };
+  g.forEachNode((id) => { if (!nodeHidden(id)) nodes++; });
+  g.forEachEdge((id, a, s, t) => { if (!state.hiddenTypes.has(a.relType) && !nodeHidden(s) && !nodeHidden(t)) edges++; });
+  return { nodes, edges };
+}
+
+function edgeShown(id) {
+  const g = state.graph;
+  return g.hasEdge(id) && !state.hiddenTypes.has(g.getEdgeAttribute(id, "relType"))
+    && !nodeHidden(g.source(id)) && !nodeHidden(g.target(id));
+}
+
+function graphmlProps(props, data) {
+  for (const [k, v] of Object.entries(props || {})) data[GRAPHML_RESERVED.has(k) ? `neo4j_${k}` : k] = v;
+  return data;
+}
+
+// Time from which a node exists (GEXF start): Event = its timestamp, HLE = its first
+// event; entities get the earliest exported event they are linked to
+function nodeStart(labels, props) {
+  if (!props) return NaN;
+  if (labels.includes("Event")) return parseTime(props.timestamp ?? props.datetime);
+  if (labels.includes("HighLevelEvent")) return parseTime(props.timestamp_min ?? props.date_time_min);
+  return NaN;
+}
+
+function exportGraph(scope, analysis, format = "graphml") {
+  const g = state.graph;
+  if (!g || !state.db) return;
+  const whole = scope === "case" && state.fullData;
+  const communityNo = new Map(state.communities.map((c, i) => [c.id, i + 1]));
+  const cent = state.centrality.result;
+  const nodeData = (id, labels, props) => {
+    const data = {
+      label: fullCaption(labels, props || {}),
+      labels: labels.map((l) => `:${l}`).join(""),   // as apoc.export.graphml
+      node_type: primaryLabel(labels),
+    };
+    graphmlProps(props, data);
+    if (!analysis) return data;
+    const inGraph = g.hasNode(id);
+    if (whole) data.shown = inGraph && !nodeHidden(id);
+    if (!inGraph) return data;
+    const a = g.getNodeAttributes(id);
+    const rgb = colorRgb(nodeColor(a));
+    Object.assign(data, { x: a.x, y: a.y, size: a.size });
+    if (rgb) Object.assign(data, { color: `#${rgb.map((c) => c.toString(16).padStart(2, "0")).join("")}`, r: rgb[0], g: rgb[1], b: rgb[2] });
+    data.anomaly = !!a.anomaly;
+    data.detected = !!a.detected;
+    if (state.communityRun && a.communityRun === state.communityRun) data.community = communityNo.get(a.community);
+    const c = cent && cent.values.get(id);
+    if (c) Object.assign(data, c);
+    return data;
+  };
+  const edgeData = (id, type, props) => {
+    const data = graphmlProps(props, { label: type });
+    if (analysis && whole) data.shown = edgeShown(id);
+    return data;
+  };
+  const nodes = [], edges = [];
+  if (whole) {
+    for (const n of state.fullData.nodes) nodes.push({ id: n.id, labels: n.labels, props: n.props, data: nodeData(n.id, n.labels, n.props) });
+    const ids = new Set(nodes.map((n) => n.id));
+    for (const e of state.fullData.edges) {
+      if (ids.has(e.source) && ids.has(e.target)) edges.push({ id: e.id, source: e.source, target: e.target, data: edgeData(e.id, e.type, e.props) });
+    }
+  } else {
+    g.forEachNode((id, a) => { if (!nodeHidden(id)) nodes.push({ id, labels: a.labels, props: a.props, data: nodeData(id, a.labels, a.props) }); });
+    g.forEachEdge((id, a, s, t) => {
+      if (edgeShown(id)) edges.push({ id, source: s, target: t, data: edgeData(id, a.relType, a.props) });
+    });
+  }
+  const name = state.db.startsWith(state.dbPrefix) ? state.db.slice(state.dbPrefix.length) : state.db;
+  const graph = {
+    case: name, database: state.db, scope: whole ? "whole case" : "shown graph",
+    view: state.view === "query" ? state.viewName || "Query result" : "Full graph",
+    exported_at: new Date().toISOString(), nodes: nodes.length, relationships: edges.length,
+  };
+  if (analysis) {
+    const ci = state.communityInfo;
+    Object.assign(graph, {
+      layout: state.layoutAlgo, color_mode: state.colorMode,
+      time_range: state.time.range ? `${new Date(state.time.range.from).toISOString()}/${new Date(state.time.range.to).toISOString()}` : null,
+      keywords: state.keywords.length ? state.keywords.join(" ") : null,
+      hidden_labels: state.hiddenLabels.size ? [...state.hiddenLabels].join(" ") : null,
+      hidden_relationships: state.hiddenTypes.size ? [...state.hiddenTypes].join(" ") : null,
+    });
+    if (state.communityRun && ci && !ci.error) {
+      Object.assign(graph, { community_algorithm: COMMUNITY_ALGOS[ci.algo], community_count: ci.count, community_modularity: ci.modularity });
+    }
+    if (cent) graph.centrality = cent.exact ? "exact" : `approx. (${cent.samples} sampled sources)`;
+  }
+  let text;
+  if (format === "gexf") {
+    // Start times: events and HLEs from their own time, entities from their earliest
+    // linked event, relationships from the later of their two ends
+    const start = new Map(nodes.map((n) => [n.id, nodeStart(n.labels, n.props)]));
+    const isEvent = new Set(nodes.filter((n) => n.labels.includes("Event")).map((n) => n.id));
+    const timed = new Set([...start].filter(([, t]) => Number.isFinite(t)).map(([id]) => id));
+    for (const e of edges) {
+      for (const [a, b] of [[e.source, e.target], [e.target, e.source]]) {
+        const tb = start.get(b);
+        if (!isEvent.has(b) || timed.has(a) || !Number.isFinite(tb)) continue;
+        const ta = start.get(a);
+        if (!(ta <= tb)) start.set(a, tb);
+      }
+    }
+    const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString().replace(/\.000Z$/, "Z") : null);
+    const VIZ = ["label", "x", "y", "size", "color", "r", "g", "b"];
+    const gNodes = nodes.map((n) => {
+      const data = { ...n.data };
+      const viz = { x: data.x, y: data.y, size: data.size, r: data.r, g: data.g, b: data.b };
+      VIZ.forEach((k) => delete data[k]);
+      return { id: n.id, label: n.data.label, data, viz, start: iso(start.get(n.id)) };
+    });
+    const gEdges = edges.map((e) => {
+      const data = { ...e.data };
+      delete data.label;
+      const ts = [start.get(e.source), start.get(e.target)].filter(Number.isFinite);
+      return { id: e.id, source: e.source, target: e.target, label: e.data.label, data, start: ts.length ? iso(Math.max(...ts)) : null };
+    });
+    const description = Object.entries(graph).filter(([, v]) => v !== null && v !== undefined)
+      .map(([k, v]) => `${k}: ${v}`).join("; ");
+    text = GEXF.write({ nodes: gNodes, edges: gEdges, meta: { creator: "SigmaDFT", keywords: `${name} ${graph.view}`, description } });
+  } else {
+    text = GraphML.write({ nodes, edges, graph });
+  }
+  const file = `graph_${name}.${format}`;
+  saveFile(file, text, format === "gexf" ? "application/gexf+xml" : "application/graphml+xml");
+  setStatus(`Exported ${file} (${nodes.length.toLocaleString()} nodes, ${edges.length.toLocaleString()} relationships)`);
+}
+
+// ---------------------------------------------------------------------------
+// Export picture (PNG / SVG, graphimage.js): the graph redrawn from sigma's display
+// data (positions after the camera, rendered sizes, colors and labels after the
+// reducers), so the picture matches the screen without reading the WebGL buffer.
+// mode "view" = the current view as on screen (zoom, rotation, highlight);
+// "fit" = every shown node, fitted to the graph area as the Fit button does.
+// ---------------------------------------------------------------------------
+const IMAGE_FONT = '"Atkinson Hyperlegible Next", system-ui, sans-serif';
+const IMAGE_PAD = 40;
+
+// Legend of the picture: what the node colors mean in the current color mode,
+// counted on the nodes in the picture
+function imageLegend(order) {
+  const css = getComputedStyle(document.documentElement);
+  const tok = (name) => css.getPropertyValue(name).trim();
+  const panel = { fill: tok("--raised") || "#fff", line: tok("--line") || "#ccc", ink: tok("--ink") || "#000", soft: tok("--ink-soft") || "#555" };
+  const g = state.graph;
+  const items = [];
+  let dimmed = 0;
+  const focus = focusNode();
+  const live = order.filter((n) => {
+    if (focus && n.id !== focus && !state.neighbors.has(n.id)) { dimmed++; return false; }
+    return true;
+  });
+  let title;
+  if (state.colorMode === "anomaly") {
+    title = "Anomaly";
+    const yes = live.filter((n) => g.getNodeAttribute(n.id, "anomaly")).length;
+    items.push({ color: T.palette[7], text: "Anomaly", count: yes }, { color: T.other, text: "Not anomaly", count: live.length - yes });
+  } else if (state.colorMode === "community") {
+    const ci = state.communityInfo;
+    title = ci && !ci.error ? `Communities (${COMMUNITY_ALGOS[ci.algo]})` : "Communities";
+    const counts = new Map();
+    let other = 0, outside = 0;
+    for (const n of live) {
+      const a = g.getNodeAttributes(n.id);
+      if (a.communityRun !== state.communityRun) { outside++; continue; }
+      if (state.communityColor.has(a.community)) counts.set(a.community, (counts.get(a.community) || 0) + 1);
+      else other++;
+    }
+    state.communities.slice(0, PALETTE_SIZE).forEach((c, i) => {
+      if (!counts.get(c.id)) return;
+      items.push({ color: T.palette[i], text: `C${i + 1} ${g.getNodeAttribute(c.hub, "label")}`, count: counts.get(c.id) });
+    });
+    if (other) items.push({ color: T.other, text: "Other communities", count: other });
+    if (outside) items.push({ color: T.other, text: "Not in the last run", count: outside });
+  } else {
+    title = "Node label";
+    const counts = new Map();
+    let ring = 0, faded = 0;
+    for (const n of live) {
+      const a = g.getNodeAttributes(n.id);
+      counts.set(a.nodeLabel, (counts.get(a.nodeLabel) || 0) + 1);
+      if (a.isEvent && a.detected) ring++;
+      if (a.isEvent && !a.detected) faded++;
+    }
+    const known = LABEL_ORDER.filter((l) => counts.has(l));
+    const rest = [...counts.keys()].filter((l) => !LABEL_ORDER.includes(l)).sort();
+    for (const l of [...known, ...rest]) items.push({ color: labelColor(l), text: l, count: counts.get(l) });
+    if (ring) items.push({ color: T.other, ring: T.ring, text: "Ring: detected event", count: ring });
+    if (faded) items.push({ color: mute(T.other), text: "Faded: event not detected", count: faded });
+  }
+  if (dimmed) items.push({ color: T.dimNode, text: "Not linked to the selection", count: dimmed });
+  return { title, items, panel };
+}
+
+function imageScene(mode, { transparent = false, caption = true, legend = true } = {}) {
+  const r = state.renderer, g = state.graph;
+  const { width, height } = r.getDimensions();
+  const nodes = [];
+  g.forEachNode((id) => {
+    const d = r.getNodeDisplayData(id);
+    if (!d || d.hidden) return;
+    const p = r.framedGraphToViewport(d);
+    nodes.push({ id, d, x: p.x, y: p.y, r: mode === "fit" ? d.size : r.scaleSize(d.size) });
+  });
+  // Fit: same picture size, positions scaled into it (rotation kept), sizes at zoom 1,
+  // left of the legend panel when there is one
+  const legendData = legend && mode === "fit" ? imageLegend(nodes) : null;
+  const room = legendData ? GraphImage.legendSize(legendData, IMAGE_FONT) : null;
+  const usable = room ? width - room.w - room.margin : width;
+  if (mode === "fit" && nodes.length) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const n of nodes) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
+    const maxR = Math.max(...nodes.map((n) => n.r));
+    const k = Math.min((usable - 2 * (IMAGE_PAD + maxR)) / Math.max(x1 - x0, 1e-9), (height - 2 * (IMAGE_PAD + maxR)) / Math.max(y1 - y0, 1e-9));
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const scale = Number.isFinite(k) && k > 0 ? k : 1;
+    for (const n of nodes) { n.x = usable / 2 + (n.x - cx) * scale; n.y = height / 2 + (n.y - cy) * scale; }
+  }
+  const visible = (n) => n.x + n.r >= 0 && n.x - n.r <= width && n.y + n.r >= 0 && n.y - n.r <= height;
+  const shown = mode === "view" ? nodes.filter(visible) : nodes;
+  const at = new Map(nodes.map((n) => [n.id, n]));
+  // Labels: as sigma shows them now (view), or chosen again for the fitted picture
+  // the way sigma does: forced labels, then the largest node per 100 px grid cell
+  // from 7 px radius (Auto), all (Always), none (Off)
+  let labelled;
+  if (mode === "view") labelled = new Set(r.getNodeDisplayedLabels());
+  else {
+    labelled = new Set();
+    const cells = new Set();
+    const cands = [...nodes].sort((a, b) => b.r - a.r);
+    for (const n of cands) {
+      if (!n.d.label) continue;
+      if (n.d.forceLabel) { labelled.add(n.id); continue; }
+      if (state.labelMode !== "auto" || n.r < 7) continue;
+      const cell = `${Math.floor(n.x / 100)},${Math.floor(n.y / 100)}`;
+      if (cells.has(cell)) continue;
+      cells.add(cell);
+      labelled.add(n.id);
+    }
+  }
+  const edges = [];
+  g.forEachEdge((id, a, s, t) => {
+    const d = r.getEdgeDisplayData(id);
+    const ns = at.get(s), nt = at.get(t);
+    if (!d || d.hidden || !ns || !nt) return;
+    if (mode === "view" && !visible(ns) && !visible(nt)) {
+      // keep an edge that crosses the picture between two nodes outside it
+      const minX = Math.min(ns.x, nt.x), maxX = Math.max(ns.x, nt.x), minY = Math.min(ns.y, nt.y), maxY = Math.max(ns.y, nt.y);
+      if (maxX < 0 || minX > width || maxY < 0 || minY > height) return;
+    }
+    const label = d.label && (d.forceLabel || (labelled.has(s) && labelled.has(t))) ? d.label : "";
+    edges.push({
+      x1: ns.x, y1: ns.y, x2: nt.x, y2: nt.y, r2: nt.r, color: d.color,
+      thickness: Math.max(mode === "fit" ? d.size : r.scaleSize(d.size), 1), label, labelColor: T.edgeLabel, labelSize: 10,
+    });
+  });
+  const order = [...shown].sort((a, b) => (a.d.zIndex || 0) - (b.d.zIndex || 0));
+  const sceneNodes = order.map((n) => ({
+    x: n.x, y: n.y, r: n.r, color: n.d.color,
+    border: n.d.type === "border" ? { color: n.d.borderColor || T.ring, ratio: 0.18 } : null,
+  }));
+  const labels = [];
+  for (const n of order) {
+    if (!n.d.label) continue;
+    if (n.d.highlighted) {
+      labels.push({ text: n.d.label, x: n.x + n.r + 4, y: n.y, nx: n.x, ny: n.y, nr: n.r, size: 11, weight: 600,
+        box: { fill: T.hoverFill, line: T.hoverLine, ink: T.hoverInk, ring: T.hoverRing } });
+    } else if (labelled.has(n.id)) {
+      labels.push({ text: n.d.label, x: n.x + n.r + 3, y: n.y + 11 / 3, color: T.label, size: 11 });
+    }
+  }
+  const name = state.db.startsWith(state.dbPrefix) ? state.db.slice(state.dbPrefix.length) : state.db;
+  const view = state.view === "query" ? state.viewName || "Query result" : "Full graph";
+  const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
+  return {
+    width, height, font: IMAGE_FONT,
+    background: transparent ? null : `rgb(${T.surface.join(",")})`,
+    edges, nodes: sceneNodes, labels,
+    caption: caption ? {
+      text: `SigmaDFT · ${name} · ${view} · ${sceneNodes.length.toLocaleString()} nodes, ${edges.length.toLocaleString()} relationships · ${stamp} UTC`,
+      color: T.edgeLabel, size: 10,
+    } : null,
+    legend: legendData || (legend ? imageLegend(order) : null),
+    counts: { nodes: sceneNodes.length, edges: edges.length }, name,
+  };
+}
+
+async function exportImage(format, mode, opts) {
+  if (!state.renderer || !state.db) return;
+  await document.fonts.ready;
+  const scene = imageScene(mode, opts);
+  const file = `graph_${scene.name}.${format}`;
+  let blob;
+  if (format === "png") blob = await GraphImage.png(scene, opts.scale);
+  else if (format === "pdf") {
+    blob = await GraphImage.pdf(scene, {
+      title: `SigmaDFT graph: ${scene.name}`,
+      subject: `${state.view === "query" ? state.viewName || "Query result" : "Full graph"}, ${scene.counts.nodes} nodes, ${scene.counts.edges} relationships`,
+    });
+  }
+  else blob = new Blob([GraphImage.svg(scene)], { type: "image/svg+xml;charset=utf-8" });
+  saveBlob(file, blob);
+  const px = format === "png" ? `, ${Math.round(scene.width * opts.scale)}×${Math.round(scene.height * opts.scale)} px` : "";
+  setStatus(`Exported ${file} (${scene.counts.nodes.toLocaleString()} nodes, ${scene.counts.edges.toLocaleString()} relationships${px})`);
+}
+
+function saveBlob(file, blob) {
+  const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement("a"), { href: url, download: file });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  setStatus(`Exported ${file} (${rows.length} ${noun})`);
+}
+
+const XG_FORMATS = {
+  graphml: "graph_<case>.graphml for Gephi, Cytoscape, yEd, NetworkX, igraph or apoc.import.graphml",
+  gexf: "graph_<case>.gexf for Gephi: colors, positions and sizes as drawn, event times for its timeline",
+  png: "graph_<case>.png picture of the graph as drawn, for reports",
+  svg: "graph_<case>.svg vector picture of the graph as drawn, for reports (scales without blur, editable)",
+  pdf: "graph_<case>.pdf vector page of the graph as drawn, for reports and printing (text in Helvetica)",
+};
+const xg = { format: "graphml", scale: 2 };
+
+function isImageFormat(f) { return f === "png" || f === "svg" || f === "pdf"; }
+
+function renderExportGraph() {
+  const image = isImageFormat(xg.format);
+  document.querySelectorAll("#xg-format [data-format]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.format === xg.format)));
+  document.querySelectorAll("#xg-scale [data-scale]").forEach((b) => b.setAttribute("aria-checked", String(Number(b.dataset.scale) === xg.scale)));
+  $("xg-format-sub").textContent = XG_FORMATS[xg.format];
+  // Scope: data = shown graph | whole case; picture = current view | shown graph (fitted)
+  $("xg-opt-view").hidden = !image;
+  $("xg-opt-case").hidden = image;
+  $("xg-shown-how").textContent = image ? "after every filter, fitted as Fit does" : "after every filter";
+  if (image && $("xg-scope-case").checked) $("xg-scope-view").checked = true;
+  if (!image && $("xg-scope-view").checked) $("xg-scope-shown").checked = true;
+  $("xg-data-opts").hidden = image;
+  $("xg-image-opts").hidden = !image;
+  $("xg-scale-row").hidden = xg.format !== "png";
+  const dims = state.renderer ? state.renderer.getDimensions() : null;
+  $("xg-scale-px").textContent = dims ? `${Math.round(dims.width * xg.scale)} × ${Math.round(dims.height * xg.scale)} px` : "";
+}
+
+function openExportGraph() {
+  if (!state.graph) return;
+  const shown = graphShownCounts();
+  const whole = state.fullData ? { nodes: state.fullData.nodes.length, edges: state.fullData.edges.length } : null;
+  const fmt = (c) => `${c.nodes.toLocaleString()} nodes, ${c.edges.toLocaleString()} relationships`;
+  $("xg-shown-count").textContent = fmt(shown);
+  $("xg-case-count").textContent = whole ? fmt(whole) : "";
+  $("xg-scope-case").disabled = !whole;
+  if (!whole && $("xg-scope-case").checked) $("xg-scope-shown").checked = true;
+  $("xg-view").textContent = state.view === "query" ? `in the view ${state.viewName || "Query result"}, ` : "";
+  if (isImageFormat(xg.format) && !$("xg-scope-shown").checked) $("xg-scope-view").checked = true;
+  renderExportGraph();
+  $("export-graph-dialog").showModal();
+}
+
+function bindExportGraph() {
+  const dlg = $("export-graph-dialog");
+  const saved = localStorage.getItem("graph2web.graphFormat");
+  if (saved in XG_FORMATS) xg.format = saved;
+  try {
+    const o = JSON.parse(localStorage.getItem("graph2web.imageOpts") || "{}");
+    if ([1, 2, 3].includes(o.scale)) xg.scale = o.scale;
+    if (typeof o.transparent === "boolean") $("xg-transparent").checked = o.transparent;
+    if (typeof o.caption === "boolean") $("xg-caption").checked = o.caption;
+    if (typeof o.legend === "boolean") $("xg-legend").checked = o.legend;
+  } catch { /* ignore a broken stored value */ }
+  $("btn-export-graph").addEventListener("click", openExportGraph);
+  $("btn-xg-cancel").addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  document.querySelectorAll("#xg-format [data-format]").forEach((b) => b.addEventListener("click", () => {
+    const wasImage = isImageFormat(xg.format);
+    xg.format = b.dataset.format;
+    // Default scope per kind: the picture as on screen, the data after the filters
+    if (isImageFormat(xg.format) && !wasImage) $("xg-scope-view").checked = true;
+    renderExportGraph();
+  }));
+  document.querySelectorAll("#xg-scale [data-scale]").forEach((b) => b.addEventListener("click", () => {
+    xg.scale = Number(b.dataset.scale);
+    renderExportGraph();
+  }));
+  $("export-graph-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const scope = document.querySelector('#export-graph-form input[name="xg-scope"]:checked').value;
+    const format = xg.format;
+    localStorage.setItem("graph2web.graphFormat", format);
+    dlg.close();
+    try {
+      if (isImageFormat(format)) {
+        const opts = { scale: xg.scale, transparent: $("xg-transparent").checked, caption: $("xg-caption").checked, legend: $("xg-legend").checked };
+        localStorage.setItem("graph2web.imageOpts", JSON.stringify(opts));
+        await exportImage(format, scope === "view" ? "view" : "fit", opts);
+      } else exportGraph(scope === "case" ? "case" : "shown", $("xg-analysis").checked, format);
+    } catch (err) { console.error(err); setStatus(`Export graph failed: ${err.message}`, true); }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -3903,6 +4333,7 @@ function init() {
   $("btn-close-inspector").addEventListener("click", clearSelection);
   bindTimeControls();
   bindDbSettings();
+  bindExportGraph();
   bindCasePicker();
   bindNewCase();
   renderCase();

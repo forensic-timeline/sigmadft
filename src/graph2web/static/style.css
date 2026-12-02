@@ -187,14 +187,14 @@ input[type="checkbox"] { accent-color: var(--ink); margin: 0; }
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Settings > Database dialog and the case picker shown on open */
-#db-dialog, #case-dialog, #new-case-dialog, #about-dialog, #settings-dialog {
+#db-dialog, #case-dialog, #new-case-dialog, #about-dialog, #settings-dialog, #export-graph-dialog {
   width: min(420px, calc(100vw - 32px)); padding: 16px 18px; color: var(--ink);
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
 }
-#db-dialog::backdrop, #case-dialog::backdrop, #new-case-dialog::backdrop, #about-dialog::backdrop, #settings-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
-#db-dialog h2, #case-dialog h2, #new-case-dialog h2, #about-dialog h2, #settings-dialog h2 { font-size: var(--fs-lg); margin-bottom: 4px; }
-#db-dialog .hint, #case-dialog .hint, #new-case-dialog .hint, #about-dialog .hint { max-width: none; margin: 0 0 12px; }
+#db-dialog::backdrop, #export-graph-dialog::backdrop, #case-dialog::backdrop, #new-case-dialog::backdrop, #about-dialog::backdrop, #settings-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+#db-dialog h2, #export-graph-dialog h2, #case-dialog h2, #new-case-dialog h2, #about-dialog h2, #settings-dialog h2 { font-size: var(--fs-lg); margin-bottom: 4px; }
+#db-dialog .hint, #export-graph-dialog .hint, #case-dialog .hint, #new-case-dialog .hint, #about-dialog .hint { max-width: none; margin: 0 0 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .case-list { border: 0; margin: 0 0 14px; padding: 0; max-height: 50vh; overflow-y: auto; }
 .case-list label {
@@ -207,7 +207,7 @@ input[type="checkbox"] { accent-color: var(--ink); margin: 0; }
 .case-list .case-name { font-weight: 600; overflow-wrap: anywhere; }
 .case-list .case-sub { grid-column: 2; color: var(--ink-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .case-list .empty { color: var(--ink-soft); }
-#db-dialog code, #new-case-dialog code { font-family: var(--mono); font-size: var(--fs-xs); }
+#db-dialog code, #new-case-dialog code, #export-graph-dialog code { font-family: var(--mono); font-size: var(--fs-xs); }
 #db-form label, #new-case-form > label:not(.check) { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; color: var(--ink-soft); font-size: var(--fs-sm); }
 #db-form input, #new-case-form input { font-size: var(--fs-md); }
 #db-form input[aria-invalid="true"], #new-case-form input[aria-invalid="true"] { border-color: var(--danger); }
@@ -520,6 +520,25 @@ details.all pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); fo
 #statusbar { flex: none; display: flex; gap: 12px; align-items: baseline; padding: 3px 12px; min-height: 22px; background: var(--canvas); border-top: 1px solid var(--line); font-size: var(--fs-sm); }
 #status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #graph-count { flex: none; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+/* Export graph (GraphML), next to the counts it exports */
+.statusbar-btn { flex: none; align-self: center; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 0;
+                 border-radius: 3px; background: transparent; font: inherit; line-height: 18px; color: var(--ink-soft); cursor: pointer; }
+.statusbar-btn .sec-icon { width: 14px; height: 14px; }
+.statusbar-btn:hover:not(:disabled) { color: var(--ink); background: var(--raised); }
+.statusbar-btn:disabled { opacity: 0.45; cursor: default; }
+/* Export graph dialog */
+.xg-scope { border: 0; margin: 0 0 8px; padding: 0; }
+.xg-scope legend { padding: 0; margin-bottom: 4px; color: var(--ink-soft); font-size: var(--fs-sm); font-weight: 600; }
+#export-graph-form .check { align-items: flex-start; padding: 3px 0; margin-bottom: 4px; color: var(--ink); font-size: var(--fs-sm); }
+#export-graph-form .check input { margin: 2px 0 0; accent-color: var(--ink); }
+#export-graph-form .check input:disabled + span { opacity: 0.5; }
+.xg-sub { display: block; color: var(--ink-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+#xg-data-opts, #xg-image-opts { margin-bottom: 14px; }
+.xg-format-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+.xg-legend { min-width: 52px; color: var(--ink-soft); font-size: var(--fs-sm); font-weight: 600; }
+.xg-format-row .seg button { padding: 2px 10px; }
+.xg-format-sub { margin: 2px 0 10px 62px; min-height: 2.6em; }
+#xg-image-opts .xg-format-row { margin-bottom: 6px; }
 #status { color: var(--ink-faint); }
 #status.error { color: var(--danger); }
 

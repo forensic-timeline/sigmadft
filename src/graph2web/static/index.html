@@ -350,6 +350,8 @@
       <div id="statusbar">
         <span id="status" role="status"></span>
         <span id="graph-count" title="Nodes and relationships shown in the graph (after the filters) / in the active graph"></span>
+        <button id="btn-export-graph" type="button" class="statusbar-btn" aria-haspopup="dialog" aria-controls="export-graph-dialog" disabled
+                title="Export the graph as GraphML or GEXF (Gephi, Cytoscape, yEd, NetworkX, Neo4j), or as a PNG / SVG / PDF picture"><svg class="sec-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8"/><path d="M4.5 7 8 10.5 11.5 7"/><path d="M2.5 12.5v1h11v-1"/></svg>Export graph</button>
       </div>
       <section id="timeline-panel" class="collapsed" aria-label="Timeline">
         <div class="timeline-head">
@@ -526,6 +528,57 @@
     </form>
   </dialog>
 
+  <dialog id="export-graph-dialog" aria-labelledby="export-graph-title">
+    <form id="export-graph-form" novalidate>
+      <h2 id="export-graph-title">Export graph</h2>
+      <div class="xg-format-row">
+        <span class="xg-legend" id="xg-format-label">Format</span>
+        <div id="xg-format" class="seg" role="radiogroup" aria-labelledby="xg-format-label">
+          <button type="button" role="radio" aria-checked="true" data-format="graphml">GraphML</button>
+          <button type="button" role="radio" aria-checked="false" data-format="gexf">GEXF</button>
+          <button type="button" role="radio" aria-checked="false" data-format="png">PNG</button>
+          <button type="button" role="radio" aria-checked="false" data-format="svg">SVG</button>
+          <button type="button" role="radio" aria-checked="false" data-format="pdf">PDF</button>
+        </div>
+      </div>
+      <p id="xg-format-sub" class="xg-sub xg-format-sub"></p>
+      <fieldset class="xg-scope">
+        <legend>Scope</legend>
+        <label class="check" id="xg-opt-view"><input id="xg-scope-view" type="radio" name="xg-scope" value="view">
+          <span>Current view<span class="xg-sub">as on screen now: zoom, rotation and highlight</span></span></label>
+        <label class="check"><input id="xg-scope-shown" type="radio" name="xg-scope" value="shown" checked>
+          <span>Shown graph<span class="xg-sub"><span id="xg-view"></span><span id="xg-shown-how">after every filter</span>: <span id="xg-shown-count"></span></span></span></label>
+        <label class="check" id="xg-opt-case"><input id="xg-scope-case" type="radio" name="xg-scope" value="case">
+          <span>Whole case<span class="xg-sub">all nodes and relationships, filters ignored: <span id="xg-case-count"></span></span></span></label>
+      </fieldset>
+      <div id="xg-data-opts">
+        <label class="check"><input id="xg-analysis" type="checkbox" checked>
+          <span>Include layout &amp; analysis attributes<span class="xg-sub">position, size, color, anomaly, community and centrality (when computed); for the whole case also <code>shown</code>. Event times are always in GEXF</span></span></label>
+      </div>
+      <div id="xg-image-opts" hidden>
+        <div class="xg-format-row" id="xg-scale-row">
+          <span class="xg-legend" id="xg-scale-label">Scale</span>
+          <div id="xg-scale" class="seg" role="radiogroup" aria-labelledby="xg-scale-label">
+            <button type="button" role="radio" aria-checked="false" data-scale="1">1×</button>
+            <button type="button" role="radio" aria-checked="true" data-scale="2">2×</button>
+            <button type="button" role="radio" aria-checked="false" data-scale="3">3×</button>
+          </div>
+          <span id="xg-scale-px" class="xg-sub"></span>
+        </div>
+        <label class="check"><input id="xg-transparent" type="checkbox"> <span>Transparent background</span></label>
+        <label class="check"><input id="xg-legend" type="checkbox" checked>
+          <span>Color legend<span class="xg-sub">what the node colors mean in the current color mode (Label, Community or Anomaly), with counts, at the top right</span></span></label>
+        <label class="check"><input id="xg-caption" type="checkbox" checked>
+          <span>Caption<span class="xg-sub">case, view, counts and export time at the bottom left</span></span></label>
+      </div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="btn-xg-cancel" type="button">Cancel</button>
+        <button id="btn-xg-export" type="submit" class="primary">Export</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="case-dialog" aria-labelledby="case-dialog-title">
     <form id="case-form" method="dialog">
       <h2 id="case-dialog-title">Choose a case</h2>
@@ -566,6 +619,9 @@
   <script src="/static/centrality.js"></script>
   <script src="/static/paths.js"></script>
   <script src="/static/temporal.js"></script>
+  <script src="/static/graphml.js"></script>
+  <script src="/static/gexf.js"></script>
+  <script src="/static/graphimage.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
