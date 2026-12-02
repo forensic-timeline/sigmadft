@@ -95,7 +95,12 @@ const state = {
   neighbors: new Set(),
   colorMode: "label",
   communityColor: new Map(),
-  communities: [],       // Louvain communities, largest first
+  communities: [],       // communities of the last run, largest first
+  communityAlgo: "louvain",
+  communityOpts: { resolution: 1, k: "auto" },
+  communityRun: 0,       // number of the last run; nodes carry the run they were computed in
+  communityStale: true,  // the graph changed since the last run (computed on demand)
+  communityInfo: null,   // facts of the last run for the legend
   time: {
     extent: null,        // {from, to} ms of all event times in the graph
     domain: null,        // {from, to} ms shown on the histogram (zoom)
@@ -266,7 +271,7 @@ function nodeColor(attrs) {
   if (state.colorMode === "anomaly") return attrs.anomaly ? T.palette[7] : T.other;   // two colors only
   let color;
   if (state.colorMode === "community") {
-    const slot = state.communityColor.get(attrs.community);
+    const slot = attrs.communityRun === state.communityRun ? state.communityColor.get(attrs.community) : undefined;
     color = slot === undefined ? T.other : T.palette[slot];
   } else color = labelColor(attrs.nodeLabel);
   return attrs.isEvent && !attrs.detected ? mute(color) : color;
@@ -323,7 +328,12 @@ function buildGraph(data) {
   });
   state.graph = graph;
   applySizes();
-  computeCommunities();
+  state.communityStale = true;
+  state.communityRun = 0;
+  state.communities = [];
+  state.communityColor = new Map();
+  state.communityInfo = null;
+  if (state.colorMode === "community" || (state.layoutAlgo === "circular" && state.layoutOpts.order === "community")) computeCommunities();
   applyColors();
   computeKeywordHidden();
   initTime();
@@ -399,19 +409,47 @@ function drawNodeHover(context, data, settings) {
   context.fillText(label, x + padX, data.y + 0.5);
 }
 
-function computeCommunities() {
+// ---------------------------------------------------------------------------
+// Communities (Community color mode). The algorithm runs in communities.js:
+// first on the whole graph (when the Community colors or the circular layout by
+// community need it), then, on Run or a change of algorithm / option, on the
+// shown nodes and relationships only (so a hidden relationship type such as NEXT
+// does not glue everything together). Nodes left out of the last run keep their
+// earlier community but are grey and counted apart in the legend.
+// ---------------------------------------------------------------------------
+const COMMUNITY_ALGOS = {
+  louvain: "Louvain", leiden: "Leiden", labelprop: "Label Propagation",
+  infomap: "Infomap", spectral: "Spectral clustering",
+};
+const COMMUNITY_K = ["auto", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
+
+function computeCommunities({ shownOnly = false } = {}) {
   const g = state.graph;
   state.communityColor = new Map();
-  if (g.order === 0) return;
+  state.communities = [];
+  state.communityStale = false;
+  if (!g || g.order === 0) return;
+  const sub = shownOnly ? layoutSubgraph() : g;
+  const algo = state.communityAlgo, note = "";
+  const t0 = performance.now();
+  let res;
   try {
-    graphologyLibrary.communitiesLouvain.assign(g, { nodeCommunityAttribute: "community" });
+    res = GraphCommunities.compute(algo, sub, state.communityOpts);
   } catch (err) {
-    console.warn("Louvain failed:", err);
+    console.error(err);
+    state.communityInfo = { error: `${COMMUNITY_ALGOS[algo]} failed: ${err.message}` };
     return;
   }
+  const run = ++state.communityRun;
+  res.membership.forEach((c, id) => g.mergeNodeAttributes(id, { community: c, communityRun: run }));
+  state.communityInfo = {
+    algo, count: res.count, modularity: res.modularity, detail: res.detail, note,
+    ms: Math.round(performance.now() - t0), nodes: sub.order, edges: sub.size, shownOnly,
+  };
   // Largest communities take the 8 palette slots, the rest fold into "other"
   const info = new Map();
   g.forEachNode((id, a) => {
+    if (a.communityRun !== run) return;   // left out of this run (hidden)
     if (!info.has(a.community)) info.set(a.community, { id: a.community, size: 0, labels: new Map(), hub: null, hubScore: -1 });
     const c = info.get(a.community);
     c.size += 1;
@@ -446,10 +484,24 @@ function renderCommunityLegend() {
   const section = $("community-section");
   section.hidden = state.colorMode !== "community";
   if (section.hidden) return;
+  renderCommunityControls();
   const all = state.communities || [];
   const colored = all.slice(0, PALETTE_SIZE);
   const rest = all.slice(PALETTE_SIZE);
   $("community-total").textContent = all.length.toLocaleString();
+  // Facts of the last run: modularity Q (same measure for every algorithm), time, scope
+  const ci = state.communityInfo;
+  const meta = $("community-meta");
+  meta.classList.toggle("error", !!(ci && ci.error));
+  if (!ci) meta.textContent = "";
+  else if (ci.error) meta.textContent = ci.error;
+  else {
+    const scope = ci.shownOnly ? "shown" : "all";
+    meta.replaceChildren(
+      el("span", "", `${COMMUNITY_ALGOS[ci.algo]} · Q = ${ci.modularity.toFixed(3)} · ${ci.ms.toLocaleString()} ms`),
+      el("span", "", `${ci.nodes.toLocaleString()} ${scope} nodes, ${ci.edges.toLocaleString()} relationships${ci.detail ? ` · ${ci.detail}` : ""}`),
+      ...(ci.note ? [el("span", "note", ci.note)] : []));
+  }
   const items = colored.map((c, i) => {
     const hub = state.graph.getNodeAttributes(c.hub);
     const li = document.createElement("li");
@@ -477,7 +529,95 @@ function renderCommunityLegend() {
       Object.assign(document.createElement("span"), { className: "count", textContent: n.toLocaleString() }));
     items.push(li);
   }
+  // Nodes hidden during the last run (grey until Run again)
+  let outside = 0;
+  state.graph.forEachNode((_, a) => { if (a.communityRun !== state.communityRun) outside++; });
+  if (outside && state.communityRun) {
+    const li = el("li", "static");
+    const sw = el("span", "swatch");
+    sw.style.background = T.other;
+    li.title = "Hidden by a filter during the last run. Press Run to include the shown ones.";
+    li.append(sw, el("span", "tag", ""), el("span", "name", "Not in the last run"), el("span", "count", outside.toLocaleString()));
+    items.push(li);
+  }
   $("community-legend").replaceChildren(...items);
+}
+
+function renderCommunityControls() {
+  const algo = state.communityAlgo;
+  $("community-algo").value = algo;
+  const hasOpts = algo === "louvain" || algo === "leiden" || algo === "spectral";
+  const btn = $("btn-community-opts");
+  btn.disabled = !hasOpts;
+  btn.title = hasOpts ? `Options of ${COMMUNITY_ALGOS[algo]}` : `No options for ${COMMUNITY_ALGOS[algo]}`;
+  if (!hasOpts) setCommunityPanel(false);
+  $("copt-resolution").hidden = !(algo === "louvain" || algo === "leiden");
+  $("copt-k").hidden = algo !== "spectral";
+  $("opt-resolution").value = String(state.communityOpts.resolution);
+  $("opt-resolution-val").textContent = Number(state.communityOpts.resolution).toFixed(1);
+  $("opt-k").value = String(state.communityOpts.k);
+}
+
+function setCommunityPanel(open) {
+  $("community-panel").hidden = !open;
+  $("btn-community-opts").setAttribute("aria-expanded", String(open));
+}
+
+// Compute the communities again on the shown nodes and relationships (Run, a new
+// algorithm or option), with the loading indicator, then recolor
+function rerunCommunities() {
+  const g = state.graph;
+  if (!g) return;
+  showLoader(null, `${COMMUNITY_ALGOS[state.communityAlgo]}: finding communities…`, null);
+  nextPaint().then(() => {
+    if (state.graph !== g) return;
+    computeCommunities({ shownOnly: true });
+    applyColors();
+    renderFilters();
+    refresh();
+    const ci = state.communityInfo;
+    if (ci && ci.error) { finishLoader("Communities failed"); setStatus(ci.error, true); return; }
+    finishLoader(`${COMMUNITY_ALGOS[ci.algo]}: ${ci.count.toLocaleString()} communities`);
+    setStatus(`${COMMUNITY_ALGOS[ci.algo]}: ${ci.count.toLocaleString()} communities, Q = ${ci.modularity.toFixed(3)}, ${ci.ms} ms`);
+  });
+}
+
+// Communities are computed on demand: when the Community colors or the circular
+// layout ordered by community need them
+function ensureCommunities() {
+  if (state.graph && state.communityStale) computeCommunities();
+}
+
+function bindCommunities() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("graph2web.communityOpts") || "{}");
+    const r = Number(saved.resolution);
+    if (r >= 0.1 && r <= 3) state.communityOpts.resolution = Math.round(r * 10) / 10;
+    if (COMMUNITY_K.includes(String(saved.k))) state.communityOpts.k = String(saved.k);
+  } catch { /* ignore a broken stored value */ }
+  const algo = localStorage.getItem("graph2web.community");
+  if (algo in COMMUNITY_ALGOS) state.communityAlgo = algo;
+  const saveOpts = () => localStorage.setItem("graph2web.communityOpts", JSON.stringify(state.communityOpts));
+  $("community-algo").addEventListener("change", (e) => {
+    state.communityAlgo = e.target.value in COMMUNITY_ALGOS ? e.target.value : "louvain";
+    localStorage.setItem("graph2web.community", state.communityAlgo);
+    renderCommunityControls();
+    rerunCommunities();
+  });
+  $("btn-community-opts").addEventListener("click", () => setCommunityPanel($("community-panel").hidden));
+  $("btn-community-run").addEventListener("click", rerunCommunities);
+  $("opt-resolution").addEventListener("input", (e) => { $("opt-resolution-val").textContent = Number(e.target.value).toFixed(1); });
+  $("opt-resolution").addEventListener("change", (e) => {
+    state.communityOpts.resolution = Number(e.target.value);
+    saveOpts();
+    rerunCommunities();
+  });
+  $("opt-k").addEventListener("change", (e) => {
+    state.communityOpts.k = e.target.value;
+    saveOpts();
+    rerunCommunities();
+  });
+  renderCommunityControls();
 }
 
 function applyColors() {
@@ -833,6 +973,7 @@ function runLayout({ initial = false } = {}) {
   if (algo === "force") { startLayout(forceAutoStop()); return; }
   stopLayout();
   const run = state.layoutRun;
+  if (algo === "circular" && state.layoutOpts.order === "community") ensureCommunities();
   const sub = layoutSubgraph();
   if (sub.order < 1) {
     if (loader.loading) finishLoaded(); else setStatus("Layout needs at least one shown node");
@@ -2312,6 +2453,7 @@ function setColorMode(mode) {
   document.querySelectorAll("#color-mode button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === mode)));
   $("btn-anomaly-color").setAttribute("aria-pressed", String(mode === "anomaly"));
   if (!state.graph) return;
+  if (mode === "community") ensureCommunities();
   applyColors();
   renderFilters();
   renderDetails();
@@ -2704,6 +2846,7 @@ function init() {
   });
   $("btn-reload").addEventListener("click", () => loadGraph());
   bindLayoutPicker();
+  bindCommunities();
   $("btn-layout").addEventListener("click", () => {
     if (state.layoutAlgo !== "force") runLayout();
     else if (state.layout) stopLayout();

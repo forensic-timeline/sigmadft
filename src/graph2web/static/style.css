@@ -408,6 +408,23 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
 }
 
+/* community algorithm controls, at the top of the Communities legend */
+.community-controls { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; }
+#community-algo { flex: 1; min-width: 0; }
+#btn-community-run { padding: 3px 10px; }
+#community-panel { margin: 0 0 8px; padding: 8px; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; font-size: var(--fs-sm); }
+.copt { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; }
+.copt[hidden] { display: none; }
+.copt label { color: var(--ink-soft); }
+.copt input[type="range"], .copt select { grid-column: 1 / -1; width: 100%; }
+#opt-resolution { accent-color: var(--ink); padding: 0; border: 0; background: transparent; }
+#opt-resolution-val { font-variant-numeric: tabular-nums; }
+.copt .hint { grid-column: 1 / -1; margin: 0; max-width: none; }
+.community-meta { display: flex; flex-direction: column; margin: 0 0 8px; color: var(--ink-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.community-meta:empty { display: none; }
+.community-meta .note { color: var(--ink-soft); }
+.community-meta.error { color: var(--danger); }
+
 /* inspector */
 .close {
   position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; padding: 0;

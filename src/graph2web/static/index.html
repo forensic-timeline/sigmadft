@@ -233,6 +233,39 @@
         </section>
         <section id="community-section" aria-label="Communities legend" hidden>
           <h2>Communities <span id="community-total" class="total"></span></h2>
+          <div class="community-controls">
+            <select id="community-algo" aria-label="Community detection algorithm" title="Community detection algorithm">
+              <option value="louvain" title="Modularity optimization: local moves, then aggregation (Blondel et al. 2008)">Louvain</option>
+              <option value="leiden" title="Louvain with a refinement step: communities are always connected (Traag et al. 2019)">Leiden</option>
+              <option value="labelprop" title="Each node takes the label most of its neighbors have (Raghavan et al. 2007)">Label Propagation</option>
+              <option value="infomap" title="Map equation: modules that trap a random walk, using relationship direction (Rosvall &amp; Bergstrom 2008)">Infomap</option>
+              <option value="spectral" title="Eigenvectors of the normalized graph, then k-means (Ng, Jordan &amp; Weiss 2002)">Spectral clustering</option>
+            </select>
+            <button id="btn-community-opts" type="button" class="icon-btn" aria-label="Community options" aria-expanded="false"
+                    aria-controls="community-panel" title="Options of this algorithm">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/>
+                <circle cx="10" cy="4.5" r="1.75" fill="var(--panel)"/><circle cx="6" cy="11.5" r="1.75" fill="var(--panel)"/>
+              </svg>
+            </button>
+            <button id="btn-community-run" type="button" title="Find communities again on the shown nodes and relationships">Run</button>
+          </div>
+          <div id="community-panel" hidden>
+            <div id="copt-resolution" class="copt">
+              <label for="opt-resolution">Resolution</label><output id="opt-resolution-val" for="opt-resolution"></output>
+              <input id="opt-resolution" type="range" min="0.1" max="3" step="0.1" value="1">
+              <p class="hint">Higher: more, smaller communities.</p>
+            </div>
+            <div id="copt-k" class="copt">
+              <label for="opt-k">Communities (k)</label>
+              <select id="opt-k">
+                <option value="auto">Auto (largest eigengap)</option>
+                <option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option>
+                <option>8</option><option>9</option><option>10</option><option>11</option><option>12</option>
+              </select>
+            </div>
+          </div>
+          <p id="community-meta" class="community-meta"></p>
           <ul id="community-legend" class="legend"></ul>
         </section>
       </div>
@@ -400,6 +433,7 @@
   <script src="/static/vendor/graphology-library.min.js"></script>
   <script src="/static/vendor/sigma.min.js"></script>
   <script src="/static/layouts.js"></script>
+  <script src="/static/communities.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
