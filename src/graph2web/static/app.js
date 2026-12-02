@@ -79,8 +79,13 @@ const state = {
   viewName: "",          // what the "query" view shows, e.g. "Query result"
   graph: null,
   renderer: null,
-  layout: null,
+  layout: null,          // running ForceAtlas2 (web worker), force-directed only
   layoutTimer: null,
+  layoutAlgo: "force",   // force | hierarchical | circular | spectral | reduction
+  layoutOpts: { layering: "role", direction: "tb", order: "label" },
+  forcePos: null,        // Map id -> {x, y} of the force-directed layout, kept while another layout shows
+  layoutRun: 0,          // token: a newer layout request cancels an older one
+  moveFrame: 0,          // animation frame of a layout transition
   hiddenLabels: new Set(),
   hiddenTypes: new Set(),
   keywords: [],          // keyword filters from the search box (AND, case-insensitive)
@@ -283,6 +288,7 @@ function buildGraph(data) {
   state.hovered = null;
   state.selected = null;
   state.neighbors = new Set();
+  state.forcePos = null;
 
   const graph = new graphology.MultiDirectedGraph();
   for (const n of data.nodes) {
@@ -344,7 +350,7 @@ function buildGraph(data) {
   renderRotation(0);   // a new renderer starts unrotated
   renderFilters();
   renderDetails();
-  startLayout(Math.min(2500 + graph.order * 4, 20000));
+  runLayout({ initial: true });
 }
 
 // Node size = size from label + degree, times an automatic factor (node sizes are
@@ -581,12 +587,14 @@ function bindRendererEvents() {
     if (!drag.moved) {
       drag.moved = true;
       if (state.layout) stopLayout();       // the layout would fight the mouse
+      cancelAnimationFrame(state.moveFrame);
       // Freeze the graph bounds so the view does not rescale while dragging
       if (!r.getCustomBBox()) r.setCustomBBox(r.getBBox());
       container.style.cursor = "grabbing";
     }
     const pos = r.viewportToGraph(event);
-    g.mergeNodeAttributes(drag.node, { x: pos.x, y: pos.y, fixed: true });
+    // Pinned only in the force-directed layout (the others are computed, not simulated)
+    g.mergeNodeAttributes(drag.node, state.layoutAlgo === "force" ? { x: pos.x, y: pos.y, fixed: true } : { x: pos.x, y: pos.y });
     event.preventSigmaDefault();             // no camera pan while dragging a node
     event.original.preventDefault();
     event.original.stopPropagation();
@@ -637,9 +645,15 @@ function selectNode(id, moveCamera = true) {
 // positions are copied back every frame. Hidden nodes keep their positions.
 function layoutSubgraph() {
   const g = state.graph;
+  const communityRank = new Map(state.communities.map((c, i) => [c.id, i]));
   const sub = new graphology.MultiDirectedGraph();
   g.forEachNode((id, a) => {
-    if (!nodeHidden(id)) sub.addNode(id, { x: a.x, y: a.y, fixed: !!a.fixed, size: a.size });
+    if (nodeHidden(id)) return;
+    sub.addNode(id, {
+      x: a.x, y: a.y, fixed: !!a.fixed, size: a.size,
+      // read by the other layouts (layouts.js)
+      nodeLabel: a.nodeLabel, isEvent: a.isEvent, tMin: a.tMin, communityRank: communityRank.get(a.community),
+    });
   });
   g.forEachEdge((id, a, s, t) => {
     if (!state.hiddenTypes.has(a.relType) && sub.hasNode(s) && sub.hasNode(t)) sub.addDirectedEdgeWithKey(id, s, t);
@@ -795,6 +809,174 @@ function stopLayout() {
   $("btn-layout").classList.remove("active");
   $("btn-layout").textContent = "Run layout";
   $("btn-layout").setAttribute("aria-pressed", "false");
+}
+
+// ---------------------------------------------------------------------------
+// Layout algorithms (top bar). Force-directed = ForceAtlas2 above; the others are
+// computed in one go by layouts.js on the shown subgraph, then the nodes move there.
+// The force-directed positions are kept while another layout shows, so switching
+// back does not run ForceAtlas2 again.
+// ---------------------------------------------------------------------------
+const LAYOUTS = {
+  force: "Force-directed", hierarchical: "Hierarchical", circular: "Circular",
+  spectral: "Spectral", reduction: "Dimension reduction",
+};
+const LAYOUT_OPTS = { layering: ["role", "bfs", "time"], direction: ["tb", "lr"], order: ["label", "community", "time"] };
+const forceAutoStop = () => Math.min(2500 + state.graph.order * 4, 20000);
+
+function runLayout({ initial = false } = {}) {
+  const g = state.graph;
+  if (!g) return;
+  const algo = state.layoutAlgo;
+  state.layoutRun++;
+  cancelAnimationFrame(state.moveFrame);
+  if (algo === "force") { startLayout(forceAutoStop()); return; }
+  stopLayout();
+  const run = state.layoutRun;
+  const sub = layoutSubgraph();
+  if (sub.order < 1) {
+    if (loader.loading) finishLoaded(); else setStatus("Layout needs at least one shown node");
+    return;
+  }
+  showLoader(loader.loading ? 3 : null, `${LAYOUTS[algo]} layout: ${sub.order.toLocaleString()} nodes…`, null);
+  // Compute after a paint, so the indicator shows on large graphs
+  nextPaint().then(() => {
+    if (run !== state.layoutRun || state.graph !== g) return;
+    const t0 = performance.now();
+    let pos;
+    try {
+      const sel = state.selected && state.selected.kind === "node" ? state.selected.id : null;
+      pos = GraphLayouts.compute(algo, sub, { ...state.layoutOpts, labelOrder: LABEL_ORDER, root: sel });
+    } catch (err) {
+      console.error(err);
+      if (loader.loading) finishLoaded(); else finishLoader("Layout failed");
+      setStatus(`${LAYOUTS[algo]} layout failed: ${err.message}`, true);
+      return;
+    }
+    const ms = Math.round(performance.now() - t0);
+    moveNodes(fitToShown(pos), !initial);
+    if (loader.loading) finishLoaded(); else finishLoader(`${LAYOUTS[algo]} layout done`);
+    setStatus(`${LAYOUTS[algo]} layout: ${sub.order.toLocaleString()} nodes in ${ms} ms`);
+  });
+}
+
+// Place a computed layout over the area the shown nodes use now (same center and
+// size, aspect kept): hidden nodes keep their positions, and a layout in very
+// different units would otherwise squeeze the shown ones when sigma rescales.
+function fitToShown(pos) {
+  const g = state.graph;
+  let ax0 = Infinity, ax1 = -Infinity, ay0 = Infinity, ay1 = -Infinity;
+  let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+  pos.forEach((p, id) => {
+    const a = g.getNodeAttributes(id);
+    ax0 = Math.min(ax0, a.x); ax1 = Math.max(ax1, a.x); ay0 = Math.min(ay0, a.y); ay1 = Math.max(ay1, a.y);
+    bx0 = Math.min(bx0, p.x); bx1 = Math.max(bx1, p.x); by0 = Math.min(by0, p.y); by1 = Math.max(by1, p.y);
+  });
+  const k = (Math.max(ax1 - ax0, ay1 - ay0) || 100) / (Math.max(bx1 - bx0, by1 - by0) || 1);
+  const cx = (ax0 + ax1) / 2, cy = (ay0 + ay1) / 2;
+  const out = new Map();
+  pos.forEach((p, id) => out.set(id, { x: cx + (p.x - (bx0 + bx1) / 2) * k, y: cy + (p.y - (by0 + by1) / 2) * k }));
+  return out;
+}
+
+// Move nodes to new positions (animated 400 ms unless reduced motion), then fit
+function moveNodes(pos, animate = true) {
+  const g = state.graph, r = state.renderer;
+  cancelAnimationFrame(state.moveFrame);
+  if (r) r.setCustomBBox(null);
+  const set = (k, from) => g.updateEachNodeAttributes((id, a) => {
+    const p = pos.get(id);
+    if (!p) return a;
+    if (k >= 1) return { ...a, x: p.x, y: p.y };
+    const f = from.get(id);
+    return { ...a, x: f.x + (p.x - f.x) * k, y: f.y + (p.y - f.y) * k };
+  }, { attributes: ["x", "y"] });
+  if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) { set(1); fitVisible(); return; }
+  const from = new Map();
+  pos.forEach((_, id) => { const a = g.getNodeAttributes(id); from.set(id, { x: a.x, y: a.y }); });
+  const t0 = performance.now();
+  const step = (now) => {
+    if (state.graph !== g) return;
+    const t = Math.min(1, (now - t0) / 400);
+    set(1 - (1 - t) ** 3, from);   // ease-out
+    if (t < 1) state.moveFrame = requestAnimationFrame(step);
+    else fitVisible();
+  };
+  state.moveFrame = requestAnimationFrame(step);
+}
+
+function setLayoutAlgo(algo) {
+  if (!(algo in LAYOUTS)) algo = "force";
+  const prev = state.layoutAlgo;
+  state.layoutAlgo = algo;
+  localStorage.setItem("graph2web.layout", algo);
+  renderLayoutPicker();
+  if (!state.graph || prev === algo) return;
+  const g = state.graph;
+  if (prev === "force") {   // keep the force-directed positions for the way back
+    stopLayout();
+    state.forcePos = new Map();
+    g.forEachNode((id, a) => state.forcePos.set(id, { x: a.x, y: a.y }));
+  }
+  if (algo === "force" && state.forcePos) {
+    state.layoutRun++;
+    moveNodes(state.forcePos);
+    setStatus("Force-directed layout: positions restored (Run layout to continue it)");
+  } else {
+    runLayout();
+  }
+}
+
+function setLayoutOption(name, value) {
+  if (!LAYOUT_OPTS[name] || !LAYOUT_OPTS[name].includes(value)) return;
+  state.layoutOpts[name] = value;
+  localStorage.setItem("graph2web.layoutOpts", JSON.stringify(state.layoutOpts));
+  renderLayoutPicker();
+  runLayout();
+}
+
+function renderLayoutPicker() {
+  const algo = state.layoutAlgo;
+  const name = LAYOUTS[algo].toLowerCase();
+  $("layout-algo").value = algo;
+  const hasOpts = !!document.querySelector(`.layout-opts[data-algo="${algo}"]`);
+  const btn = $("btn-layout-opts");
+  btn.disabled = !hasOpts;
+  btn.title = hasOpts ? `Options of the ${name} layout` : `No options for the ${name} layout`;
+  if (!hasOpts) setLayoutPanel(false);
+  document.querySelectorAll(".layout-opts").forEach((box) => { box.hidden = box.dataset.algo !== algo; });
+  document.querySelectorAll("#layout-panel [data-opt]").forEach((seg) => {
+    seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(state.layoutOpts[seg.dataset.opt] === b.dataset.value)));
+  });
+  $("btn-layout").title = algo === "force" ? "Run or stop the ForceAtlas2 layout on the shown nodes"
+    : `Compute the ${name} layout again on the shown nodes`;
+}
+
+function setLayoutPanel(open) {
+  $("layout-panel").hidden = !open;
+  $("btn-layout-opts").setAttribute("aria-expanded", String(open));
+}
+
+function bindLayoutPicker() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("graph2web.layoutOpts") || "{}");
+    for (const [k, v] of Object.entries(saved)) if (LAYOUT_OPTS[k] && LAYOUT_OPTS[k].includes(v)) state.layoutOpts[k] = v;
+  } catch { /* ignore a broken stored value */ }
+  const algo = localStorage.getItem("graph2web.layout");
+  state.layoutAlgo = algo in LAYOUTS ? algo : "force";
+  renderLayoutPicker();
+  $("layout-algo").addEventListener("change", (e) => setLayoutAlgo(e.target.value));
+  $("btn-layout-opts").addEventListener("click", () => setLayoutPanel($("layout-panel").hidden));
+  document.querySelectorAll("#layout-panel [data-opt] button").forEach((b) => {
+    b.addEventListener("click", () => setLayoutOption(b.closest("[data-opt]").dataset.opt, b.dataset.value));
+  });
+  $("layout-panel").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); setLayoutPanel(false); $("btn-layout-opts").focus(); }
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if ($("layout-panel").hidden || $("layout-panel").contains(e.target) || $("btn-layout-opts").contains(e.target)) return;
+    setLayoutPanel(false);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1321,7 +1503,7 @@ function renderDetails() {
   if (sel.kind === "node") {
     const a = g.getNodeAttributes(sel.id);
     parts.push(kindLine(a), el("h2", "title", fullCaption(a.labels, a.props)));
-    if (a.fixed) parts.push(el("p", "pinned", "Pinned where you dragged it. Double-click the node to release it."));
+    if (a.fixed) parts.push(el("p", "pinned", "Pinned where you dragged it (force-directed layout). Double-click the node to release it."));
     if (a.nodeLabel === "HighLevelEvent") parts.push(...hleSummary(a));
     else if (a.isEvent) parts.push(...eventSummary(a));
     else parts.push(...entitySummary(sel.id));
@@ -2521,7 +2703,12 @@ function init() {
     loadDatabases().catch((err) => setStatus(`${err.message}. Change it in Settings > Database.`, true));
   });
   $("btn-reload").addEventListener("click", () => loadGraph());
-  $("btn-layout").addEventListener("click", () => (state.layout ? stopLayout() : startLayout()));
+  bindLayoutPicker();
+  $("btn-layout").addEventListener("click", () => {
+    if (state.layoutAlgo !== "force") runLayout();
+    else if (state.layout) stopLayout();
+    else startLayout();
+  });
   // Floating zoom buttons: same camera zoom as the mouse wheel, animated
   $("btn-zoom-in").addEventListener("click", () => { if (state.renderer) state.renderer.getCamera().animatedZoom({ duration: 200 }); });
   $("btn-zoom-out").addEventListener("click", () => { if (state.renderer) state.renderer.getCamera().animatedUnzoom({ duration: 200 }); });
@@ -2577,7 +2764,7 @@ function init() {
   });
   $("opt-spacing").addEventListener("input", showDisplayValues);
   $("opt-spacing").addEventListener("change", () => {
-    if (state.graph) startLayout(Math.min(2500 + state.graph.order * 4, 20000));
+    if (state.graph && state.layoutAlgo === "force") startLayout(forceAutoStop());
   });
 
   $("search").addEventListener("input", runSearch);

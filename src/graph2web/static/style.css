@@ -103,6 +103,20 @@ input[type="checkbox"] { accent-color: var(--ink); margin: 0; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button[aria-checked="true"] { background: var(--ink); color: var(--canvas); font-weight: 600; }
 
+/* layout algorithm picker; its options open in a popover under the button */
+#layout-picker { position: relative; display: flex; align-items: center; gap: 6px; }
+.tool-label { color: var(--ink-soft); }
+#layout-panel {
+  position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; width: 300px; padding: 10px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12); font-size: var(--fs-sm);
+}
+.layout-opts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 10px; align-items: center; }
+.layout-opts[hidden] { display: none; }
+.layout-opts .seg { justify-self: start; }
+.layout-opts .hint { grid-column: 1 / -1; margin: 0; max-width: none; }
+.opt-name { color: var(--ink-soft); }
+
 #search-box { position: relative; flex: 0 1 340px; margin-left: 8px; }
 #search { width: 100%; }
 #search-results {

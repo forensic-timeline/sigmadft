@@ -38,7 +38,49 @@
         <button type="button" role="radio" aria-checked="true" data-mode="label">Label</button>
         <button type="button" role="radio" aria-checked="false" data-mode="community">Community</button>
       </div>
-      <button id="btn-layout" type="button" title="Run or stop the ForceAtlas2 layout">Run layout</button>
+      <div id="layout-picker">
+        <label for="layout-algo" class="tool-label">Layout</label>
+        <select id="layout-algo" title="Graph layout algorithm">
+          <option value="force" title="ForceAtlas2: linked nodes attract, all nodes repel">Force-directed</option>
+          <option value="hierarchical" title="Sugiyama: layers, crossing reduction, coordinates">Hierarchical</option>
+          <option value="circular" title="All nodes on one circle, in order">Circular</option>
+          <option value="spectral" title="Eigenvectors of the normalized graph Laplacian">Spectral</option>
+          <option value="reduction" title="PivotMDS: shortest-path distances reduced to 2-D">Dimension reduction</option>
+        </select>
+        <button id="btn-layout-opts" type="button" class="icon-btn" aria-label="Layout options" aria-expanded="false"
+                aria-controls="layout-panel" title="Options of this layout">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/>
+            <circle cx="10" cy="4.5" r="1.75" fill="var(--panel)"/><circle cx="6" cy="11.5" r="1.75" fill="var(--panel)"/>
+          </svg>
+        </button>
+        <div id="layout-panel" role="group" aria-label="Layout options" hidden>
+          <div class="layout-opts" data-algo="hierarchical">
+            <span class="opt-name" id="opt-layering-label">Layers by</span>
+            <div class="seg" role="radiogroup" aria-labelledby="opt-layering-label" data-opt="layering">
+              <button type="button" role="radio" data-value="role" title="High-level events, actors (IP, User), events, other entities">Role</button>
+              <button type="button" role="radio" data-value="bfs" title="Distance from the selected node (else the most connected IP or user)">Distance</button>
+              <button type="button" role="radio" data-value="time" title="Time of the events; other nodes at their first event">Time</button>
+            </div>
+            <span class="opt-name" id="opt-direction-label">Direction</span>
+            <div class="seg" role="radiogroup" aria-labelledby="opt-direction-label" data-opt="direction">
+              <button type="button" role="radio" data-value="tb">Top → bottom</button>
+              <button type="button" role="radio" data-value="lr">Left → right</button>
+            </div>
+            <p class="hint">Distance starts from the selected node; select another one and press Run layout.</p>
+          </div>
+          <div class="layout-opts" data-algo="circular">
+            <span class="opt-name" id="opt-order-label">Order by</span>
+            <div class="seg" role="radiogroup" aria-labelledby="opt-order-label" data-opt="order">
+              <button type="button" role="radio" data-value="label">Label</button>
+              <button type="button" role="radio" data-value="community">Community</button>
+              <button type="button" role="radio" data-value="time">Time</button>
+            </div>
+            <p class="hint">Clockwise from the top. Nodes without a time of their own follow their first event.</p>
+          </div>
+        </div>
+      </div>
+      <button id="btn-layout" type="button" title="Run the layout again on the shown nodes">Run layout</button>
     </div>
   </header>
 
@@ -357,6 +399,7 @@
   <script src="/static/vendor/graphology.umd.min.js"></script>
   <script src="/static/vendor/graphology-library.min.js"></script>
   <script src="/static/vendor/sigma.min.js"></script>
+  <script src="/static/layouts.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
