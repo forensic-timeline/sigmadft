@@ -101,6 +101,40 @@ const state = {
   communityRun: 0,       // number of the last run; nodes carry the run they were computed in
   communityStale: true,  // the graph changed since the last run (computed on demand)
   communityInfo: null,   // facts of the last run for the legend
+  centrality: {
+    result: null,        // last GraphCentrality.compute() result (+ ms, actorOnly, signature)
+    busy: false,
+    error: "",
+    actorOnly: true,     // ignore NEXT, FOLLOWED_BY, CONTAINS, FROM_FILE
+    show: "entities",    // entities | events | all (rows of the Centrality tab)
+    sort: "betweenness", // degree | betweenness | pagerank | closeness
+    sizeBy: "degree",    // node size: degree | betweenness | pagerank
+    tabDb: null,         // case whose Centrality tab was opened from Analysis (hidden until then)
+  },
+  path: {
+    db: null,            // case of the chosen ends (another case clears them)
+    start: null,         // {id, name}
+    end: null,
+    actorOnly: true,     // ignore NEXT, FOLLOWED_BY, CONTAINS, FROM_FILE
+    anomalyOnly: true,   // inner events / high-level events must be anomalies (after detection)
+    result: null,        // facts of the last search, for the step status
+    error: "",
+  },
+  profile: { tabDb: null },   // case whose actor profiles were opened from Analysis
+  split: {
+    key: "ip",           // actor of an event with both an IP and a user: ip | user
+    result: null,        // last split (per-actor high-level events), for the step and the export
+  },
+  temporal: {
+    tabDb: null,         // case whose Temporal tab was opened from Analysis (hidden until then)
+    result: null,        // last GraphTemporal.analyse() result (+ ms, signature, actorNode)
+    error: "",
+    kind: "all",         // rows: all | burst | gap
+    scope: "all",        // all | overall | actor | log
+    bin: "auto",         // "auto" or ms
+    minGap: 600000,      // ms
+    anomalyOnly: false,  // only anomaly events (after detection)
+  },
   time: {
     extent: null,        // {from, to} ms of all event times in the graph
     domain: null,        // {from, to} ms shown on the histogram (zoom)
@@ -333,6 +367,10 @@ function buildGraph(data) {
   state.communities = [];
   state.communityColor = new Map();
   state.communityInfo = null;
+  state.centrality.result = null;
+  state.centrality.error = "";
+  state.temporal.result = null;
+  state.temporal.error = "";
   if (state.colorMode === "community" || (state.layoutAlgo === "circular" && state.layoutOpts.order === "community")) computeCommunities();
   applyColors();
   computeKeywordHidden();
@@ -361,6 +399,7 @@ function buildGraph(data) {
   renderFilters();
   renderDetails();
   runLayout({ initial: true });
+  if (state.centrality.sizeBy !== "degree") runCentrality();   // node sizes need it
 }
 
 // Node size = size from label + degree, times an automatic factor (node sizes are
@@ -371,9 +410,24 @@ function sizeScale() {
   return auto * Number($("opt-node-size").value) / 100;
 }
 
+// Size by degree (baseSize, set when the graph is built) or by a centrality of the
+// last Centrality run: small base per label + sqrt of the value relative to the largest
 function applySizes() {
   const k = sizeScale();
-  state.graph.updateEachNodeAttributes((_, a) => ({ ...a, size: Math.max(1, a.baseSize * k) }), { attributes: ["size"] });
+  const c = state.centrality;
+  const key = c.sizeBy === "pagerank" ? "pagerank" : "betweenness_norm";
+  let max = 0;
+  if (c.sizeBy !== "degree" && c.result) c.result.values.forEach((v) => { if (v[key] > max) max = v[key]; });
+  const byCentrality = c.sizeBy !== "degree" && c.result && max > 0;
+  state.graph.updateEachNodeAttributes((id, a) => {
+    let s = a.baseSize;
+    if (byCentrality) {
+      const v = c.result.values.get(id);
+      const base = BASE_SIZE[a.nodeLabel] || (a.isEvent ? 4 : 5);
+      s = Math.min(base * 0.6 + 18 * Math.sqrt(v ? v[key] / max : 0), 24);
+    }
+    return { ...a, size: Math.max(1, s * k) };
+  }, { attributes: ["size"] });
 }
 
 function showDisplayValues() {
@@ -1369,7 +1423,7 @@ function renderTime() {
     rect.style.pointerEvents = "none";
     nodes.push(rect);
   }
-  svg.replaceChildren(...nodes);
+  svg.replaceChildren(...temporalMarks(d, span), ...nodes);
   svg.classList.toggle("has-range", Boolean(sel || t.range));
 
   // Axis ends = first and last event on the chart (the domain itself is padded)
@@ -1643,11 +1697,12 @@ function renderDetails() {
   const parts = [];
   if (sel.kind === "node") {
     const a = g.getNodeAttributes(sel.id);
-    parts.push(kindLine(a), el("h2", "title", fullCaption(a.labels, a.props)));
+    parts.push(kindLine(a), el("h2", "title", fullCaption(a.labels, a.props)), pathPickButtons(sel.id));
     if (a.fixed) parts.push(el("p", "pinned", "Pinned where you dragged it (force-directed layout). Double-click the node to release it."));
     if (a.nodeLabel === "HighLevelEvent") parts.push(...hleSummary(a));
     else if (a.isEvent) parts.push(...eventSummary(a));
-    else parts.push(...entitySummary(sel.id));
+    else parts.push(...entitySummary(sel.id), ...profileSummary(sel.id));
+    parts.push(...centralitySummary(sel.id));
     parts.push(allProperties(a.props), neighborList(sel.id));
   } else {
     const a = g.getEdgeAttributes(sel.id);
@@ -2442,6 +2497,10 @@ function bindNewCase() {
   $("btn-detect").addEventListener("click", () => runAnalysis("detect"));
   $("btn-reconstruct").addEventListener("click", () => runAnalysis("reconstruct"));
   $("btn-hle-chain").addEventListener("click", showHleChain);
+  $("btn-centrality").addEventListener("click", showCentralityRanking);
+  bindPath();
+  bindTemporal();
+  bindProfileSplit();
   $("btn-anomaly-color").addEventListener("click", () => setColorMode(state.colorMode === "anomaly" ? "label" : "anomaly"));
 }
 
@@ -2502,6 +2561,10 @@ const TL_WIDTHS = {
   id: 64, date_time_min: 250, date_time_max: 250, evidence_message: 460, type_candidate: 260,
   type: 200, description: 280, category: 130, plugin: 150, files: 220, keys: 260, count: 64, ids: 180,
   actor: 300, "anomaly activity": 150, "unrecognized activity": 170, "total activities": 150,
+  rank: 64, name: 340, label: 130, degree: 90, betweenness: 120, pagerank: 110, closeness: 110,
+  "first seen": 170, "last seen": 170, "active span": 120, "highest level": 120, "top event types": 360,
+  targets: 200, "linked actors": 260, pages: 80, "user agents": 110, "high-level events": 140,
+  kind: 70, scope: 250, start: 170, end: 170, duration: 120, events: 80, "rate/min": 90, "top actor": 220, note: 400,
 };
 // Actors tab: IP addresses and users shown in the graph, with the shown events they
 // performed (same actor rule as log2graph: IP via REQUEST / CONNECT, User via PERFORMED;
@@ -2554,7 +2617,7 @@ async function loadTimeline() {
 function setTimelineMode(mode) {
   timeline.mode = mode;
   timeline.page = 0;
-  document.querySelectorAll("#timeline-tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === mode)));
+  document.querySelectorAll("#timeline-tabs [role=tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === mode)));
   scheduleTimeline();
 }
 
@@ -2594,10 +2657,13 @@ function timelineRows() {
     if (a.isEvent && a.props.event_id != null) nodeOf.events.set(Number(a.props.event_id), id);
     else if (a.nodeLabel === "HighLevelEvent" && a.props.hle_id != null) nodeOf.hles.set(Number(a.props.hle_id), id);
   });
+  // HLE per actor view: its own rows (the parts carry their node)
+  const split = state.view === "query" && state.viewName === SPLIT_VIEW && state.split.result;
   return {
     nodeOf,
     events: data.events.filter((row) => nodeOf.events.has(Number(row.id))),
-    hles: data.hles.filter((row) => nodeOf.hles.has(Number(row.id))),
+    hles: split ? split.rows.filter((row) => g.hasNode(row.node) && !nodeHidden(row.node))
+      : data.hles.filter((row) => nodeOf.hles.has(Number(row.id))),
   };
 }
 
@@ -2623,12 +2689,14 @@ function actorRows(unfiltered = false) {
       if (ta.props.sigmadft_type === "unrecognized") unrecognized += 1;
       else if (ta.detected) anomaly += 1;
     });
-    rows.push({
+    const row = {
       node: id, kind: a.nodeLabel, actor: String(fullCaption(a.labels, a.props)),
       "anomaly activity": analysed ? anomaly : "-",
       "unrecognized activity": analysed ? unrecognized : "-",
       "total activities": seen.size,
-    });
+    };
+    if (profileShown()) Object.assign(row, profileColumns(actorProfile(id, hidden, typeHidden)));
+    rows.push(row);
   });
   const n = (v) => (typeof v === "number" ? v : 0);
   rows.sort((x, y) => n(y["anomaly activity"]) - n(x["anomaly activity"])
@@ -2644,22 +2712,316 @@ const ACTOR_EXPORT_FIELDS = ["actor", "actor_type", ...ACTOR_FIELDS.slice(1)];
 
 function exportActors(format) {
   if (!state.graph || !state.db) return;
+  const fields = [...ACTOR_EXPORT_FIELDS, ...(profileShown() ? PROFILE_FIELDS : [])];
   const rows = actorRows(true).rows.map((r) => {
     const out = {};
-    for (const f of ACTOR_EXPORT_FIELDS) out[f] = f === "actor_type" ? r.kind : r[f];
+    for (const f of fields) out[f] = f === "actor_type" ? r.kind : r[f];
     return out;
   });
+  downloadTable(profileShown() ? "actor_profiles" : "actors", format, fields, rows, "actors");
+}
+
+// ---------------------------------------------------------------------------
+// Actor profile (Analysis, step 6): what an IP address or a user did, from the shown
+// graph: activity span, event types, highest rule level, targets (users reached by
+// RUN_AS / RELATED_TO from its events), linked actors (other IPs / users of the same
+// events, e.g. the IP and the account of one SSH login), pages, user agents, services,
+// log files and high-level events. Shown as extra columns of the Actors tab and as a
+// block of the inspector, once "Show actor profiles" is clicked for the open case.
+// ---------------------------------------------------------------------------
+const PROFILE_FIELDS = ["first seen", "last seen", "active span", "highest level", "top event types", "targets",
+                        "linked actors", "pages", "user agents", "high-level events"];
+const PROFILE_NUM = new Set(["pages", "user agents", "high-level events"]);
+
+function profileShown() { return Boolean(state.db) && state.profile.tabDb === state.db; }
+
+// Highest rule level among the rules that matched an event / HLE ("" = none)
+function ruleLevel(p) {
+  let cand = p.sigmadft_type_candidate ?? p.type_candidate;
+  if (typeof cand === "string") { try { cand = JSON.parse(cand); } catch (_) { cand = null; } }
+  if (!cand || typeof cand !== "object") return "";
+  let best = "";
+  for (const c of Object.values(cand)) {
+    const l = c && c.level;
+    if (l in LEVEL_RANK && (!best || LEVEL_RANK[l] > LEVEL_RANK[best])) best = l;
+  }
+  return best;
+}
+
+const actorName = (a) => `${a.nodeLabel === "IPAddress" ? "IP" : "User"}: ${fullCaption(a.labels, a.props)}`;
+
+function actorProfile(id, hidden = nodeHidden, typeHidden = (t) => state.hiddenTypes.has(t)) {
+  const g = state.graph, a = g.getNodeAttributes(id), rels = ACTOR_RELS[a.nodeLabel];
+  const events = new Set();
+  g.forEachOutEdge(id, (e, ea, s, t, sa, ta) => {
+    if (rels.has(ea.relType) && !typeHidden(ea.relType) && ta.isEvent && !hidden(t)) events.add(t);
+  });
+  const prof = { events: events.size, anomaly: 0, unrecognized: 0, first: Infinity, last: -Infinity, level: "",
+    types: new Map(), targets: new Map(), linked: new Map(), pages: new Map(), userAgents: new Map(),
+    services: new Map(), logFiles: new Map(), hles: new Set() };
+  const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  for (const ev of events) {
+    const ea = g.getNodeAttributes(ev), p = ea.props;
+    if (Number.isFinite(ea.tMin)) { prof.first = Math.min(prof.first, ea.tMin); prof.last = Math.max(prof.last, ea.tMin); }
+    if (p.sigmadft_type === "unrecognized") prof.unrecognized += 1;
+    else if (ea.detected) prof.anomaly += 1;
+    if (p.sigmadft_type && p.sigmadft_type !== "-") bump(prof.types, p.sigmadft_type);
+    const l = ruleLevel(p);
+    if (l && (!prof.level || LEVEL_RANK[l] > LEVEL_RANK[prof.level])) prof.level = l;
+    const seen = new Set();
+    g.forEachEdge(ev, (e, xa, s, t) => {
+      const o = s === ev ? t : s;
+      if (o === id || typeHidden(xa.relType) || hidden(o) || seen.has(`${o}|${xa.relType}`)) return;
+      seen.add(`${o}|${xa.relType}`);
+      const oa = g.getNodeAttributes(o);
+      const name = String(fullCaption(oa.labels, oa.props));
+      if (t === ev && ACTOR_RELS[oa.nodeLabel] && ACTOR_RELS[oa.nodeLabel].has(xa.relType)) bump(prof.linked, actorName(oa));
+      else if (oa.nodeLabel === "User" && (xa.relType === "RUN_AS" || xa.relType === "RELATED_TO")) bump(prof.targets, name);
+      else if (oa.nodeLabel === "Page") bump(prof.pages, name);
+      else if (oa.nodeLabel === "UserAgent") bump(prof.userAgents, name);
+      else if (oa.nodeLabel === "Service") bump(prof.services, name);
+      else if (oa.nodeLabel === "LogFile") bump(prof.logFiles, name);
+      else if (oa.nodeLabel === "HighLevelEvent") prof.hles.add(o);
+    });
+  }
+  return prof;
+}
+
+// Entries of a count map, most first (ties alphabetical)
+const ranked = (m) => [...m.entries()].sort((x, y) => y[1] - x[1] || String(x[0]).localeCompare(String(y[0])));
+
+function profileColumns(prof) {
+  const timed = Number.isFinite(prof.first);
+  return {
+    "first seen": timed ? inputValue(prof.first) : "",
+    "last seen": timed ? inputValue(prof.last) : "",
+    "active span": timed ? formatDuration(prof.last - prof.first) : "",
+    "highest level": prof.level,
+    "top event types": ranked(prof.types).slice(0, 3).map(([k, n]) => `${k} (${n})`).join("; "),
+    targets: ranked(prof.targets).map(([k]) => k).join(", "),
+    "linked actors": ranked(prof.linked).map(([k]) => k).join(", "),
+    pages: prof.pages.size,
+    "user agents": prof.userAgents.size,
+    "high-level events": prof.hles.size,
+  };
+}
+
+// Inspector block of an IP address or a user
+function profileSummary(id) {
+  if (!profileShown() || !ACTOR_RELS[state.graph.getNodeAttribute(id, "nodeLabel")]) return [];
+  const prof = actorProfile(id);
+  const timed = Number.isFinite(prof.first);
+  const parts = [el("p", "kind", "Actor profile"), facts([
+    ["Active", timed ? `${formatDuration(prof.last - prof.first)} (${inputValue(prof.first)} to ${inputValue(prof.last)} UTC)` : "-"],
+    ["Events", `${prof.events} (${prof.anomaly} anomaly, ${prof.unrecognized} unrecognized)`],
+    ["Highest level", prof.level || "-"],
+  ])];
+  const list = (title, m, limit = 8) => {
+    if (!m.size) return;
+    const block = el("div", "block");
+    const ul = el("ul", "profile-list");
+    const rows = ranked(m);
+    for (const [k, n] of rows.slice(0, limit)) {
+      const li = el("li");
+      const name = el("span", "", k);
+      name.title = k;
+      li.append(name, el("span", "", String(n)));
+      ul.append(li);
+    }
+    if (rows.length > limit) ul.append(el("li", "", `… ${rows.length - limit} more`));
+    block.append(el("h3", null, `${title} (${rows.length})`), ul);
+    parts.push(block);
+  };
+  list("Event types", prof.types);
+  list("Targets", prof.targets);
+  list("Linked actors", prof.linked);
+  list("Pages", prof.pages, 5);
+  list("User agents", prof.userAgents, 5);
+  list("Services", prof.services, 5);
+  list("Log files", prof.logFiles, 5);
+  return parts;
+}
+
+function showActorProfiles() {
+  if (!state.graph) return;
+  state.profile.tabDb = state.db;
+  setAnalysisOpen(false);
+  if (timeline.mode !== "actors") setTimelineMode("actors");
+  if (!timelineOpen()) toggleTimeline(true);
+  renderDetails();   // profile block of a selected actor; also schedules the Timeline
+}
+
+function renderProfileStep() {
+  const shown = profileShown();
+  $("step-profile").classList.toggle("done", shown);
+  $("btn-profile").disabled = !state.graph;
+  $("btn-profile").textContent = shown ? "Open actor profiles" : "Show actor profiles";
+  $("profile-status").textContent = shown
+    ? "Profile columns in the Actors tab of the Timeline; select an IP address or a user for its profile."
+    : "Not shown yet. What each IP address and user did: span, event types, targets, linked actors.";
+}
+
+// ---------------------------------------------------------------------------
+// HLE per actor (Analysis, step 7): every SigmaDFT high-level event split by the
+// actor of its events (IP via REQUEST / CONNECT, user via PERFORMED; an event with
+// both goes to the IP or the user, by the option; no actor = its own part). The
+// parts of one actor are chained by FOLLOWED_BY in time order, so each actor gets
+// its own storyline. Shown as a view (parts + their events + actors), computed in
+// the browser from the case graph; Neo4j and results/ are not changed.
+// ---------------------------------------------------------------------------
+const SPLIT_VIEW = "HLE per actor";
+const SPLIT_EXPORT_FIELDS = ["id", "parent_hle_id", "actor", "actor_type", "date_time_min", "date_time_max", "type",
+                             "category", "description", "count", "ids"];
+
+function computeSplit() {
+  const d = state.fullData, key = state.split.key;
+  const byId = new Map(d.nodes.map((n) => [n.id, n]));
+  const contains = new Map(), actorsOf = new Map();
+  for (const e of d.edges) {
+    const s = byId.get(e.source), t = byId.get(e.target);
+    if (!s || !t) continue;
+    const label = primaryLabel(s.labels);
+    if (e.type === "CONTAINS" && label === "HighLevelEvent") {
+      if (!contains.has(e.source)) contains.set(e.source, []);
+      contains.get(e.source).push(e.target);
+    } else if (ACTOR_RELS[label] && ACTOR_RELS[label].has(e.type) && t.labels.includes("Event")) {
+      if (!actorsOf.has(e.target)) actorsOf.set(e.target, { ip: [], user: [] });
+      actorsOf.get(e.target)[label === "IPAddress" ? "ip" : "user"].push(e.source);
+    }
+  }
+  const name = (id) => (id ? String(fullCaption(byId.get(id).labels, byId.get(id).props)) : "(no actor)");
+  const actorOf = (ev) => {
+    const x = actorsOf.get(ev) || { ip: [], user: [] };
+    const order = key === "ip" ? [x.ip, x.user] : [x.user, x.ip];
+    for (const list of order) if (list.length) return [...list].sort((p, q) => name(p).localeCompare(name(q)))[0];
+    return null;
+  };
+  const evTime = (id) => parseTime(byId.get(id).props.timestamp ?? byId.get(id).props.datetime);
+  const evId = (id) => Number(byId.get(id).props.event_id);
+  const hles = d.nodes.filter((n) => n.labels.includes("HighLevelEvent"))
+    .sort((x, y) => Number(x.props.seq ?? x.props.hle_id) - Number(y.props.seq ?? y.props.hle_id));
+  const parts = [];
+  let split = 0;
+  for (const h of hles) {
+    const groups = new Map();
+    for (const ev of (contains.get(h.id) || []).sort((x, y) => evId(x) - evId(y))) {
+      const actor = actorOf(ev);
+      if (!groups.has(actor)) groups.set(actor, []);
+      groups.get(actor).push(ev);
+    }
+    if (groups.size > 1) split += 1;
+    const ordered = [...groups.entries()].sort((x, y) => evId(x[1][0]) - evId(y[1][0]));
+    ordered.forEach(([actor, evs], i) => {
+      const suffix = groups.size > 1 ? String.fromCharCode(97 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : "") : "";
+      const times = evs.map((e) => byId.get(e).props.datetime).filter(Boolean).sort();
+      const stamps = evs.map((e) => byId.get(e).props.timestamp).filter(Boolean).sort();
+      const actorLabel = actor ? primaryLabel(byId.get(actor).labels) : "";
+      parts.push({
+        id: `split:${h.id}:${actor || "-"}`, parent: h, actor, events: evs, t: Math.min(...evs.map(evTime)),
+        props: {
+          hle_id: `${h.props.hle_id}${suffix}`, parent_hle_id: h.props.hle_id,
+          actor: name(actor), actor_type: actorLabel || "-",
+          type: h.props.type, category: h.props.category, description: h.props.description,
+          type_candidate: h.props.type_candidate, count: evs.length, ids: evs.map(evId),
+          date_time_min: times[0], date_time_max: times[times.length - 1],
+          timestamp_min: stamps[0], timestamp_max: stamps[stamps.length - 1],
+          actor_count: actor ? 1 : 0,
+          actor_details: actor ? JSON.stringify([{ kind: actorLabel === "IPAddress" ? "ip" : "user", value: name(actor),
+            event_ids: evs.map(evId), event_count: evs.length, first_seen: times[0], last_seen: times[times.length - 1] }]) : "[]",
+        },
+      });
+    });
+  }
+  const chains = new Map();
+  for (const p of parts) { if (!chains.has(p.actor)) chains.set(p.actor, []); chains.get(p.actor).push(p); }
+  chains.forEach((list) => list.sort((x, y) => x.t - y.t || Number(x.props.parent_hle_id) - Number(y.props.parent_hle_id)));
+  return { parts, chains, hles: hles.length, split, key, byId };
+}
+
+function showSplit() {
+  if (!state.fullData) return;
+  const res = computeSplit();
+  state.split.result = { db: state.db, hles: res.hles, parts: res.parts.length, split: res.split, chains: res.chains.size,
+                         key: res.key, rows: res.parts.map((p) => ({ id: p.props.hle_id, node: p.id, ...p.props })) };
+  const nodes = [], edges = [], inView = new Set();
+  const add = (n) => { if (!inView.has(n.id)) { inView.add(n.id); nodes.push(n); } };
+  for (const p of res.parts) {
+    add({ id: p.id, labels: ["HighLevelEvent"], props: p.props });
+    for (const ev of p.events) {
+      add(res.byId.get(ev));
+      edges.push({ id: `${p.id}>${ev}`, type: "CONTAINS", source: p.id, target: ev, props: {} });
+    }
+    if (p.actor) add(res.byId.get(p.actor));
+  }
+  for (const e of state.fullData.edges) {
+    const s = res.byId.get(e.source);
+    if (s && ACTOR_RELS[primaryLabel(s.labels)] && ACTOR_RELS[primaryLabel(s.labels)].has(e.type)
+        && inView.has(e.source) && inView.has(e.target)) edges.push(e);
+  }
+  res.chains.forEach((list) => list.forEach((p, i) => {
+    if (i) edges.push({ id: `${list[i - 1].id}~${p.id}`, type: "FOLLOWED_BY", source: list[i - 1].id, target: p.id,
+                        props: { actor: p.props.actor } });
+  }));
+  state.view = "query";
+  state.viewName = SPLIT_VIEW;
+  setAnalysisOpen(false);
+  buildGraph({ nodes, edges });
+  const r = state.split.result;
+  const text = `${SPLIT_VIEW}: ${r.hles} high-level events → ${r.parts} per actor (${r.split} split), ${r.chains} actor chains`;
+  $("view-banner-text").textContent = text;
+  $("view-banner").hidden = false;
+  setStatus(`${text} (${r.key === "ip" ? "IP first" : "user first"})`);
+}
+
+function exportSplit(format) {
+  const r = state.split.result;
+  if (!r || !state.db) return;
+  const rows = r.rows.map((p) => Object.fromEntries(SPLIT_EXPORT_FIELDS.map((f) => [f, f === "ids" && format === "csv" ? JSON.stringify(p.ids) : p[f]])));
+  downloadTable("hle_per_actor", format, SPLIT_EXPORT_FIELDS, rows, "per-actor high-level events", false);
+}
+
+function renderSplitStep() {
+  const sp = state.split;
+  const r = sp.result && sp.result.db === state.db ? sp.result : null;
+  const info = caseState.info;
+  const reconstructed = Boolean(info && info.stage === "reconstructed");
+  document.querySelectorAll("#split-key button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.key === sp.key)));
+  $("step-split").classList.toggle("locked", !reconstructed);
+  $("step-split").classList.toggle("done", Boolean(r && reconstructed));
+  $("btn-split").disabled = !reconstructed || !state.fullData || caseState.busy;
+  $("btn-split-json").disabled = $("btn-split-csv").disabled = !r;
+  $("split-status").textContent = !reconstructed ? "Needs event reconstruction first (step 2)."
+    : r ? `${r.hles} high-level events → ${r.parts} per actor (${r.split} split), ${r.chains} actor chains (${r.key === "ip" ? "IP first" : "user first"}).`
+    : "Not run yet. Splits each high-level event by the actor of its events, one chain per actor.";
+}
+
+function bindProfileSplit() {
+  $("btn-profile").addEventListener("click", showActorProfiles);
+  $("btn-split").addEventListener("click", showSplit);
+  $("btn-split-json").addEventListener("click", () => exportSplit("json"));
+  $("btn-split-csv").addEventListener("click", () => exportSplit("csv"));
+  document.querySelectorAll("#split-key button").forEach((b) => b.addEventListener("click", () => {
+    state.split.key = b.dataset.key;
+    renderSplitStep();
+  }));
+}
+
+
+// Download rows made in the browser: JSON = {"0": {...}, ...} as the SigmaDFT output,
+// CSV with a header row. File <what>_[query_|hle_chain_]<case>.<format>
+function downloadTable(what, format, fields, rows, noun, viewPrefix = true) {
   let text;
   if (format === "json") {
     text = JSON.stringify(Object.fromEntries(rows.map((r, i) => [String(i), r])), null, 4);
   } else {
     const cell = (v) => { const s = String(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    text = [ACTOR_EXPORT_FIELDS, ...rows.map((r) => ACTOR_EXPORT_FIELDS.map((f) => r[f]))]
+    text = [fields, ...rows.map((r) => fields.map((f) => r[f]))]
       .map((line) => line.map(cell).join(",")).join("\r\n") + "\r\n";
   }
   const name = state.db.startsWith(state.dbPrefix) ? state.db.slice(state.dbPrefix.length) : state.db;
-  const prefix = state.view !== "query" ? "" : state.viewName === "High-level event chain" ? "hle_chain_" : "query_";
-  const file = `actors_${prefix}${name}.${format}`;
+  const prefix = !viewPrefix || state.view !== "query" ? "" : state.viewName === "High-level event chain" ? "hle_chain_"
+    : state.viewName === PATH_VIEW ? "path_" : state.viewName === SPLIT_VIEW ? "split_" : "query_";
+  const file = `${what}_${prefix}${name}.${format}`;
   const type = format === "json" ? "application/json" : "text/csv";
   const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
   const a = Object.assign(document.createElement("a"), { href: url, download: file });
@@ -2667,7 +3029,559 @@ function exportActors(format) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  setStatus(`Exported ${file} (${rows.length} actors)`);
+  setStatus(`Exported ${file} (${rows.length} ${noun})`);
+}
+
+// ---------------------------------------------------------------------------
+// Centrality tab (centrality.js): degree, betweenness, PageRank and harmonic
+// closeness of the shown graph, read as undirected. Computed on demand (Run, first
+// opening of the tab, or Size by), in the browser only; a filter change does not
+// recompute (the tab says the result is out of date). "Actor network only" leaves out
+// the relationships of time order, high-level events and log files.
+// ---------------------------------------------------------------------------
+const STRUCTURAL_RELS = new Set(["NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE"]);
+const ENTITY_LABELS = new Set(["IPAddress", "User", "Page", "UserAgent", "Service"]);
+const CENT_FIELDS = ["rank", "name", "label", "degree", "betweenness", "pagerank", "closeness"];
+const CENT_HEAD = { name: "node" };
+const CENT_NUM = new Set(["rank", "degree", "betweenness", "pagerank", "closeness"]);
+const CENT_KEY = { degree: "degree", betweenness: "betweenness_norm", pagerank: "pagerank", closeness: "closeness_norm" };
+const CENT_EXPORT_FIELDS = ["node", "node_type", "degree", "degree_norm", "betweenness", "betweenness_norm",
+                            "pagerank", "closeness", "closeness_norm"];
+const CENT_NOUN = { entities: "entities", events: "events", other: "other nodes" };
+
+function centralityCategory(a) {
+  return a.isEvent ? "events" : ENTITY_LABELS.has(a.nodeLabel) ? "entities" : "other";
+}
+
+// The graph the centrality reads: shown nodes, shown relationships, minus the
+// structural relationship types when "Actor network only" is on
+function centralitySubgraph() {
+  const g = state.graph, sub = new graphology.MultiDirectedGraph();
+  g.forEachNode((id) => { if (!nodeHidden(id)) sub.addNode(id); });
+  g.forEachEdge((id, a, s, t) => {
+    if (state.hiddenTypes.has(a.relType) || (state.centrality.actorOnly && STRUCTURAL_RELS.has(a.relType))) return;
+    if (sub.hasNode(s) && sub.hasNode(t)) sub.addDirectedEdgeWithKey(id, s, t);
+  });
+  return sub;
+}
+
+// What the last run was computed on, to tell when the filters changed since
+// (counted, not built: it runs on every render of the tab)
+function centralitySignature() {
+  const g = state.graph, c = state.centrality;
+  let nodes = 0, edges = 0;
+  g.forEachNode((id) => { if (!nodeHidden(id)) nodes++; });
+  g.forEachEdge((id, a, s, t) => {
+    if (state.hiddenTypes.has(a.relType) || (c.actorOnly && STRUCTURAL_RELS.has(a.relType))) return;
+    if (!nodeHidden(s) && !nodeHidden(t)) edges++;
+  });
+  return `${nodes}|${edges}|${c.actorOnly}|${[...state.hiddenTypes].sort().join(",")}`;
+}
+
+function runCentrality() {
+  const g = state.graph, c = state.centrality;
+  if (!g || c.busy) return;
+  c.busy = true;
+  c.error = "";
+  scheduleTimeline();
+  if (!loader.loading) showLoader(null, "Centrality: computing…", null);
+  nextPaint().then(() => {
+    c.busy = false;
+    if (state.graph !== g) return;
+    const t0 = performance.now();
+    const sub = centralitySubgraph();
+    try {
+      const res = GraphCentrality.compute(sub);
+      res.ms = Math.round(performance.now() - t0);
+      res.actorOnly = c.actorOnly;
+      res.signature = centralitySignature();
+      c.result = res;
+    } catch (err) {
+      console.error(err);
+      c.error = `Centrality failed: ${err.message}`;
+      if (!loader.loading) finishLoader("Centrality failed");
+      setStatus(c.error, true);
+      scheduleTimeline();
+      return;
+    }
+    if (c.sizeBy !== "degree") { applySizes(); refresh(); }
+    const r = c.result;
+    if (!loader.loading) finishLoader(`Centrality: ${r.nodes.toLocaleString()} nodes`);
+    setStatus(`Centrality: ${r.nodes.toLocaleString()} nodes, ${r.relationships.toLocaleString()} relationships, ${r.exact ? "exact" : `approx. (${r.samples} sampled sources)`}, ${r.ms} ms`);
+    renderDetails();   // inspector values; also schedules the Timeline
+  });
+}
+
+const centValue = (v, f) => (f === "degree" ? v.degree : f === "pagerank" ? v.pagerank.toFixed(5) : v[CENT_KEY[f]].toFixed(4));
+
+// Rows of the tab: computed nodes still shown, of the chosen kind, ranked by the sort metric
+function centralityRows() {
+  const c = state.centrality, g = state.graph;
+  const out = { rows: [], total: 0 };
+  if (!g || !c.result) return out;
+  const key = CENT_KEY[c.sort];
+  c.result.values.forEach((v, id) => {
+    if (!g.hasNode(id)) return;
+    const a = g.getNodeAttributes(id);
+    if (c.show !== "all" && centralityCategory(a) !== c.show) return;
+    out.total += 1;
+    if (nodeHidden(id)) return;
+    out.rows.push({ node: id, v, name: String(fullCaption(a.labels, a.props)), label: a.nodeLabel });
+  });
+  out.rows.sort((x, y) => y.v[key] - x.v[key] || x.name.localeCompare(y.name));
+  out.rows.forEach((r, i) => {
+    r.rank = i + 1;
+    for (const f of ["degree", "betweenness", "pagerank", "closeness"]) r[f] = centValue(r.v, f);
+  });
+  return out;
+}
+
+// Rank of a node among the computed nodes of its kind (inspector)
+function centralityRank(id, key) {
+  const g = state.graph, res = state.centrality.result;
+  const cat = centralityCategory(g.getNodeAttributes(id));
+  const mine = res.values.get(id)[key];
+  let rank = 1, of = 0;
+  res.values.forEach((v, other) => {
+    if (!g.hasNode(other) || centralityCategory(g.getNodeAttributes(other)) !== cat) return;
+    of += 1;
+    if (v[key] > mine) rank += 1;
+  });
+  return { rank, of, noun: CENT_NOUN[cat] };
+}
+
+function centralitySummary(id) {
+  const res = state.centrality.result;
+  if (!res || !res.values.has(id)) return [];
+  const v = res.values.get(id);
+  const line = (f) => {
+    const { rank, of, noun } = centralityRank(id, CENT_KEY[f]);
+    return `${centValue(v, f)} (#${rank} of ${of.toLocaleString()} ${noun})`;
+  };
+  return [
+    el("p", "kind", `Centrality${res.exact ? "" : " (approx.)"}${res.actorOnly ? ", actor network" : ""}`),
+    facts([["Betweenness", line("betweenness")], ["PageRank", line("pagerank")], ["Closeness", line("closeness")], ["Degree", line("degree")]]),
+  ];
+}
+
+// Export: every computed node (all kinds, ignoring the filters since the run), raw and
+// normalized values, ranked by betweenness
+function exportCentrality(format) {
+  const res = state.centrality.result, g = state.graph;
+  if (!res || !g || !state.db) return;
+  const rows = [];
+  res.values.forEach((v, id) => {
+    if (!g.hasNode(id)) return;
+    const a = g.getNodeAttributes(id);
+    rows.push({ node: String(fullCaption(a.labels, a.props)), node_type: a.nodeLabel, ...v });
+  });
+  rows.sort((x, y) => y.betweenness_norm - x.betweenness_norm || x.node.localeCompare(y.node));
+  downloadTable("centrality", format, CENT_EXPORT_FIELDS, rows, "nodes");
+}
+
+// The Centrality tab appears once "Show ranking" (Analysis, Centrality ranking) is
+// clicked for the open case; another case hides it again
+function centralityTabShown() { return Boolean(state.db) && state.centrality.tabDb === state.db; }
+
+function showCentralityRanking() {
+  if (!state.graph) return;
+  const c = state.centrality;
+  c.tabDb = state.db;
+  setAnalysisOpen(false);
+  if (timeline.mode !== "centrality") setTimelineMode("centrality");
+  if (!timelineOpen()) toggleTimeline(true);
+  // a fresh run when none exists (also started by the tab) or the shown graph changed
+  if (c.result && !c.busy && c.result.signature !== centralitySignature()) runCentrality();
+  scheduleTimeline();
+}
+
+// Analysis step 3: status of the last run, done mark, button
+function renderCentralityStep() {
+  const c = state.centrality, res = c.result;
+  const shown = centralityTabShown();
+  $("step-centrality").classList.toggle("done", Boolean(shown && res));
+  $("btn-centrality").disabled = !state.graph || c.busy;
+  $("btn-centrality").textContent = shown && res ? "Open ranking" : "Show ranking";
+  $("centrality-status").textContent = c.busy ? "Computing…"
+    : shown && res ? `${res.nodes.toLocaleString()} nodes, ${res.relationships.toLocaleString()} relationships, `
+      + `${res.exact ? "exact" : "approx."}. Ranking in the Centrality tab of the Timeline.`
+    : "Not run yet. Ranks the shown nodes by degree, betweenness, PageRank and closeness.";
+}
+
+// ---------------------------------------------------------------------------
+// Attack path (Analysis, step 4; paths.js): every shortest path between a start and
+// an end node in the shown graph, read as undirected, shown as a view of its own
+// (banner + Back to full graph). Ends are picked from the selected node (Use selected
+// in the step, or Path start / Path end in the inspector) and kept while the case is open.
+// ---------------------------------------------------------------------------
+const PATH_VIEW = "Attack path";
+
+function pathState() {
+  const p = state.path;
+  if (p.db !== state.db) Object.assign(p, { db: state.db, start: null, end: null, result: null, error: "" });
+  return p;
+}
+
+function caseDetected() {
+  const info = caseState.info;
+  return Boolean(info && (info.stage === "detected" || info.stage === "reconstructed"));
+}
+
+function setPathEnd(which, id = state.selected && state.selected.kind === "node" ? state.selected.id : null) {
+  const p = pathState();
+  if (!id || !state.graph || !state.graph.hasNode(id)) return;
+  const a = state.graph.getNodeAttributes(id);
+  p[which] = { id, name: String(fullCaption(a.labels, a.props)), label: a.nodeLabel };
+  p.result = null;
+  p.error = "";
+  setStatus(`Attack path ${which}: ${p[which].name}`);
+  renderPathStep();
+}
+
+function findAttackPath() {
+  const p = pathState(), g = state.graph;
+  p.error = "";
+  p.result = null;
+  if (!g || !p.start || !p.end) return;
+  const missing = [p.start, p.end].find((n) => !g.hasNode(n.id) || nodeHidden(n.id));
+  if (missing) {
+    p.error = `${missing.name} is not shown in the graph (filters, or another view): show it, or Back to full graph.`;
+    renderPathStep();
+    return;
+  }
+  const anomalyOnly = p.anomalyOnly && caseDetected();
+  const res = GraphPaths.shortest(g, p.start.id, p.end.id, {
+    maxPaths: 50,
+    allowNode: (id, a) => !nodeHidden(id)
+      && (!anomalyOnly || !(a.isEvent || a.nodeLabel === "HighLevelEvent") || a.anomaly),
+    allowEdge: (e, a) => !state.hiddenTypes.has(a.relType) && !(p.actorOnly && STRUCTURAL_RELS.has(a.relType)),
+  });
+  const how = [p.actorOnly ? "actor network" : "all relationships", anomalyOnly ? "anomaly events only" : ""].filter(Boolean).join(", ");
+  if (!res) {
+    p.error = `No path from ${p.start.name} to ${p.end.name} in the shown graph (${how}).`;
+    setStatus(p.error, true);
+    renderPathStep();
+    return;
+  }
+  const ids = new Set(res.paths.flat());
+  p.result = { length: res.length, count: res.count, listed: res.paths.length, nodes: ids.size, how,
+               from: p.start.name, to: p.end.name };
+  // The view is built from the active graph's own nodes and relationships
+  const nodes = [...ids].map((id) => { const a = g.getNodeAttributes(id); return { id, labels: a.labels, props: a.props }; });
+  const edges = res.edges.map((e) => {
+    const a = g.getEdgeAttributes(e);
+    return { id: e, type: a.relType, source: g.source(e), target: g.target(e), props: a.props };
+  });
+  state.view = "query";
+  state.viewName = PATH_VIEW;
+  setAnalysisOpen(false);
+  buildGraph({ nodes, edges });
+  const r = p.result;
+  const text = `${PATH_VIEW}: ${r.from} → ${r.to}: ${r.count.toLocaleString()} shortest path${r.count === 1 ? "" : "s"} of `
+    + `${r.length} step${r.length === 1 ? "" : "s"}${r.listed < r.count ? ` (first ${r.listed} shown)` : ""}, ${r.nodes} nodes`;
+  $("view-banner-text").textContent = text;
+  $("view-banner").hidden = false;
+  setStatus(`${text} (${how})`);
+  if (state.graph.hasNode(p.start.id)) selectNode(p.start.id, false);
+}
+
+function renderPathStep() {
+  const p = pathState();
+  const sel = state.selected && state.selected.kind === "node" && state.graph && state.graph.hasNode(state.selected.id)
+    ? state.selected.id : null;
+  for (const which of ["start", "end"]) {
+    const out = $(`path-${which}-name`);
+    const end = p[which];
+    out.textContent = end ? end.name : "none: select a node, then Use selected";
+    out.title = end ? `${end.label}: ${end.name}` : "";
+    out.classList.toggle("empty", !end);
+    $(`btn-path-${which}`).disabled = !sel;
+  }
+  $("opt-path-actor").checked = p.actorOnly;
+  const detected = caseDetected();
+  $("opt-path-anomaly").checked = p.anomalyOnly && detected;
+  $("opt-path-anomaly").disabled = !detected;
+  $("opt-path-anomaly").parentElement.title = detected
+    ? "Events and high-level events inside the path must be anomalies (rule level low or higher)"
+    : "Needs anomaly detection first (Analysis, step 1)";
+  $("btn-path").disabled = !state.graph || !p.start || !p.end;
+  $("btn-path-swap").disabled = !p.start && !p.end;
+  $("step-path").classList.toggle("done", Boolean(p.result));
+  const r = p.result;
+  const status = $("path-status");
+  status.classList.toggle("error", Boolean(p.error));
+  status.textContent = p.error || (r
+    ? `${r.count.toLocaleString()} shortest path${r.count === 1 ? "" : "s"} of ${r.length} step${r.length === 1 ? "" : "s"}, ${r.nodes} nodes (${r.how}).`
+    : "Shortest paths between two nodes, e.g. an attacker IP and a user, over the shown graph.");
+}
+
+function bindPath() {
+  $("btn-path-start").addEventListener("click", () => setPathEnd("start"));
+  $("btn-path-end").addEventListener("click", () => setPathEnd("end"));
+  $("btn-path-swap").addEventListener("click", () => {
+    const p = pathState();
+    [p.start, p.end] = [p.end, p.start];
+    p.result = null;
+    p.error = "";
+    renderPathStep();
+  });
+  $("opt-path-actor").addEventListener("change", (e) => { pathState().actorOnly = e.target.checked; });
+  $("opt-path-anomaly").addEventListener("change", (e) => { pathState().anomalyOnly = e.target.checked; });
+  $("btn-path").addEventListener("click", findAttackPath);
+}
+
+// Inspector: pick the shown node as an end of the attack path
+function pathPickButtons(id) {
+  const p = pathState();
+  const row = el("div", "path-pick");
+  for (const which of ["start", "end"]) {
+    const b = el("button", "", p[which] && p[which].id === id ? `Path ${which} ✓` : `Path ${which}`);
+    b.type = "button";
+    b.title = `Use this node as the ${which} of the attack path (Analysis, Attack path)`;
+    b.addEventListener("click", () => { setPathEnd(which, id); renderDetails(); });
+    row.append(b);
+  }
+  return row;
+}
+
+// ---------------------------------------------------------------------------
+// Temporal analysis (Analysis, step 5; temporal.js): bursts (a time bin far busier
+// than usual) and gaps (unusual silence) of the shown events. The time filter is
+// ignored (a row click sets it), the other filters apply. Overall + per actor bursts,
+// overall + per log file gaps. On demand; the Temporal tab is hidden until "Show
+// bursts & gaps" is clicked for the open case.
+// ---------------------------------------------------------------------------
+const TEMP_FIELDS = ["kind", "scope", "start", "end", "duration", "events", "rate/min", "top actor", "note"];
+const TEMP_NUM = new Set(["duration", "events", "rate/min"]);
+const TEMP_EXPORT_FIELDS = ["kind", "scope_type", "scope", "start", "end", "duration_s", "events", "rate_per_min",
+                            "top_actor", "note"];
+
+function temporalTabShown() { return Boolean(state.db) && state.temporal.tabDb === state.db; }
+
+function formatDuration(ms) {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
+  const units = [["d", 86400000], ["h", 3600000], ["min", 60000], ["s", 1000]];
+  const parts = [];
+  let rest = ms;
+  for (const [u, size] of units) {
+    const n = Math.floor(rest / size);
+    if (n || parts.length) parts.push(`${n} ${u}`);
+    rest -= n * size;
+    if (parts.length === 2) break;
+  }
+  return parts.filter((p) => !p.startsWith("0 ")).join(" ");
+}
+
+// Shown events (every filter but time), with their actors and log file
+function temporalEvents() {
+  const g = state.graph, t = state.temporal;
+  const anomalyOnly = t.anomalyOnly && caseDetected();
+  const hidden = (id) => state.keywordHidden.has(id) || state.hiddenLabels.has(g.getNodeAttribute(id, "nodeLabel"));
+  const events = [], actorNode = new Map();
+  g.forEachNode((id, a) => {
+    if (!a.isEvent || hidden(id) || !Number.isFinite(a.tMin) || (anomalyOnly && !a.anomaly)) return;
+    const actors = new Set();
+    g.forEachInEdge(id, (e, ea, s, _t, sa) => {
+      const rels = ACTOR_RELS[sa.nodeLabel];
+      if (!rels || !rels.has(ea.relType) || state.hiddenTypes.has(ea.relType) || hidden(s)) return;
+      const name = `${sa.nodeLabel === "IPAddress" ? "IP" : "User"}: ${fullCaption(sa.labels, sa.props)}`;
+      actors.add(name);
+      actorNode.set(name, s);
+    });
+    events.push({ id, t: a.tMin, actors: [...actors], logFile: a.props.log_file || a.props.display_name || "" });
+  });
+  return { events, actorNode, anomalyOnly };
+}
+
+function temporalSignature() {
+  const t = state.temporal;
+  const { events, anomalyOnly } = temporalEvents();
+  return `${events.length}|${events.reduce((s, e) => s + e.actors.length, 0)}|${anomalyOnly}|${t.bin}|${t.minGap}`;
+}
+
+function runTemporal() {
+  const g = state.graph, t = state.temporal;
+  if (!g) return;
+  t.error = "";
+  const t0 = performance.now();
+  try {
+    const { events, actorNode, anomalyOnly } = temporalEvents();
+    const res = GraphTemporal.analyse(events, { bin: t.bin === "auto" ? "auto" : Number(t.bin), minGap: Number(t.minGap) });
+    res.ms = Math.round(performance.now() - t0);
+    res.actorNode = actorNode;
+    res.anomalyOnly = anomalyOnly;
+    res.signature = temporalSignature();
+    t.result = res;
+    setStatus(`Temporal analysis: ${res.events.toLocaleString()} events, ${res.bursts.length} bursts, ${res.gaps.length} gaps, `
+      + `bin ${formatDuration(res.bin)}${res.auto ? " (auto)" : ""}, ${res.ms} ms`);
+  } catch (err) {
+    console.error(err);
+    t.error = `Temporal analysis failed: ${err.message}`;
+    setStatus(t.error, true);
+  }
+  timeline.page = 0;
+  renderTime();   // histogram marks; also schedules the Timeline
+}
+
+function showTemporalAnalysis() {
+  if (!state.graph) return;
+  const t = state.temporal;
+  t.tabDb = state.db;
+  setAnalysisOpen(false);
+  if (!t.result || t.result.signature !== temporalSignature()) runTemporal();
+  if (timeline.mode !== "temporal") setTimelineMode("temporal");
+  if (!timelineOpen()) toggleTimeline(true);
+  scheduleTimeline();
+}
+
+function temporalNote(r, res) {
+  if (r.kind === "burst") {
+    return `${r.bins} bin${r.bins === 1 ? "" : "s"} of ${formatDuration(res.bin)}; usual ${r.baseline} per bin, `
+      + `burst above ${r.threshold.toFixed(1)}${r.scopeType === "actor" ? " (all events)" : ""}`;
+  }
+  const limit = `silence above ${formatDuration(r.limit)}`;
+  return r.scopeType === "log"
+    ? `${r.othersDuring.toLocaleString()} events in other logs meanwhile; ${limit}` : `no event in any log; ${limit}`;
+}
+
+function temporalRows() {
+  const t = state.temporal, res = t.result;
+  const out = { rows: [], total: 0 };
+  if (!res || !state.graph) return out;
+  const all = [...res.bursts, ...res.gaps].sort((x, y) => x.start - y.start || x.scope.localeCompare(y.scope));
+  out.total = all.length;
+  for (const r of all) {
+    if (t.kind !== "all" && r.kind !== t.kind) continue;
+    if (t.scope !== "all" && r.scopeType !== t.scope) continue;
+    out.rows.push({
+      item: r,
+      node: r.scopeType === "actor" ? res.actorNode.get(r.scope) : undefined,
+      kind: r.kind,
+      scope: r.scopeType === "log" ? `Log: ${r.scope}` : r.scope,
+      start: inputValue(r.start),
+      end: inputValue(r.end),
+      duration: formatDuration(r.end - r.start),
+      events: r.kind === "burst" ? r.events : "-",
+      "rate/min": r.kind === "burst" ? r.ratePerMin.toFixed(1) : "-",
+      "top actor": r.kind === "burst" && r.scopeType === "overall" && r.topActor ? `${r.topActor} (${r.topActorEvents})` : "",
+      note: temporalNote(r, res),
+    });
+  }
+  return out;
+}
+
+// A row sets the time filter to its window (burst: its bins; gap: the two events
+// around it) and selects the actor of an actor burst
+function applyTemporalRow(row) {
+  setTimeRange({ from: row.item.windowFrom, to: row.item.windowTo });
+  if (row.node && state.graph.hasNode(row.node) && !nodeHidden(row.node)) selectNode(row.node, false);
+  setStatus(`Time filter set to the ${row.kind} ${row.start} to ${row.end} UTC (${row.scope})`);
+}
+
+function exportTemporal(format) {
+  const res = state.temporal.result;
+  if (!res || !state.db) return;
+  const rows = [...res.bursts, ...res.gaps].sort((x, y) => x.start - y.start || x.scope.localeCompare(y.scope)).map((r) => ({
+    kind: r.kind, scope_type: r.scopeType, scope: r.scope, start: isoUTC(r.start), end: isoUTC(r.end),
+    duration_s: (r.end - r.start) / 1000, events: r.events,
+    rate_per_min: r.kind === "burst" ? Number(r.ratePerMin.toFixed(3)) : 0,
+    top_actor: r.topActor || "", note: temporalNote(r, res),
+  }));
+  downloadTable("temporal", format, TEMP_EXPORT_FIELDS, rows, "bursts and gaps");
+}
+
+function renderTemporalBar() {
+  const t = state.temporal, res = t.result;
+  document.querySelectorAll("#temporal-kind button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.kind === t.kind)));
+  $("temporal-scope").value = t.scope;
+  $("temporal-bin").value = String(t.bin);
+  $("temporal-mingap").value = String(t.minGap);
+  const detected = caseDetected();
+  $("opt-temporal-anomaly").checked = t.anomalyOnly && detected;
+  $("opt-temporal-anomaly").disabled = !detected;
+  $("btn-temporal-run").disabled = !state.graph;
+  const meta = $("temporal-meta");
+  const stale = res && res.signature !== temporalSignature();
+  meta.classList.toggle("stale", Boolean(stale));
+  meta.textContent = !res ? ""
+    : `${res.events.toLocaleString()} events${res.anomalyOnly ? " (anomalies)" : ""} · bin ${formatDuration(res.bin)}${res.auto ? " (auto)" : ""} · `
+      + `${res.bursts.length} bursts, ${res.gaps.length} gaps · ${res.ms.toLocaleString()} ms`
+      + (stale ? " · the shown events changed: Run again" : "");
+}
+
+function renderTemporalStep() {
+  const t = state.temporal, res = t.result;
+  const shown = temporalTabShown();
+  $("step-temporal").classList.toggle("done", Boolean(shown && res));
+  $("btn-temporal").disabled = !state.graph;
+  $("btn-temporal").textContent = shown && res ? "Open bursts & gaps" : "Show bursts & gaps";
+  const count = (list, scope) => list.filter((r) => r.scopeType === scope).length;
+  $("temporal-status").textContent = shown && res
+    ? `${res.bursts.length} bursts (${count(res.bursts, "overall")} overall, ${count(res.bursts, "actor")} per actor), `
+      + `${res.gaps.length} gaps (${count(res.gaps, "overall")} overall, ${count(res.gaps, "log")} per log file), bin ${formatDuration(res.bin)}.`
+    : "Not run yet. Finds bursts (sudden rise of events) and gaps (unusual silence, e.g. a deleted log).";
+}
+
+function bindTemporal() {
+  const t = state.temporal;
+  $("btn-temporal").addEventListener("click", showTemporalAnalysis);
+  document.querySelectorAll("#temporal-kind button").forEach((b) => b.addEventListener("click", () => {
+    t.kind = b.dataset.kind;
+    timeline.page = 0;
+    scheduleTimeline();
+  }));
+  $("temporal-scope").addEventListener("change", (e) => { t.scope = e.target.value; timeline.page = 0; scheduleTimeline(); });
+  $("temporal-bin").addEventListener("change", (e) => { t.bin = e.target.value === "auto" ? "auto" : Number(e.target.value); runTemporal(); });
+  $("temporal-mingap").addEventListener("change", (e) => { t.minGap = Number(e.target.value); runTemporal(); });
+  $("opt-temporal-anomaly").addEventListener("change", (e) => { t.anomalyOnly = e.target.checked; runTemporal(); });
+  $("btn-temporal-run").addEventListener("click", runTemporal);
+}
+
+// Time histogram marks of the overall bursts (red tick on top) and gaps (hatched band)
+function temporalMarks(d, span) {
+  const res = state.temporal.result;
+  if (!res || !temporalTabShown()) return [];
+  const NS = "http://www.w3.org/2000/svg";
+  const x = (ms) => ((Math.min(d.to, Math.max(d.from, ms)) - d.from) / span) * HIST_W;
+  const out = [];
+  const defs = document.createElementNS(NS, "defs");
+  defs.innerHTML = '<pattern id="gap-hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="4"/></pattern>';
+  out.push(defs);
+  const mark = (cls, r, y, h, text) => {
+    if (r.windowTo < d.from || r.windowFrom > d.to) return;
+    const rect = document.createElementNS(NS, "rect");
+    rect.setAttribute("class", cls);
+    rect.setAttribute("x", x(r.windowFrom));
+    rect.setAttribute("width", Math.max(2, x(r.windowTo) - x(r.windowFrom)));
+    rect.setAttribute("y", y);
+    rect.setAttribute("height", h);
+    const title = document.createElementNS(NS, "title");
+    title.textContent = text;
+    rect.append(title);
+    out.push(rect);
+  };
+  for (const r of res.gaps) if (r.scopeType === "overall") {
+    mark("gap-band", r, 0, HIST_H, `Gap: ${formatDuration(r.end - r.start)} without events, ${inputValue(r.start)} to ${inputValue(r.end)} UTC`);
+  }
+  for (const r of res.bursts) if (r.scopeType === "overall") {
+    mark("burst-mark", r, 0, 3, `Burst: ${r.events} events, ${inputValue(r.start)} to ${inputValue(r.end)} UTC`);
+  }
+  return out;
+}
+
+function renderCentralityBar() {
+  const c = state.centrality, res = c.result;
+  document.querySelectorAll("#centrality-show button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.show === c.show)));
+  $("opt-actor-network").checked = c.actorOnly;
+  $("btn-centrality-run").disabled = !state.graph || c.busy;
+  const meta = $("centrality-meta");
+  const stale = res && res.signature !== centralitySignature();
+  meta.classList.toggle("stale", Boolean(stale));
+  meta.textContent = c.busy ? "Computing…" : !res ? ""
+    : `${res.nodes.toLocaleString()} nodes, ${res.relationships.toLocaleString()} relationships · `
+      + `${res.exact ? "exact" : `approx. (${res.samples} sampled sources)`} · ${res.ms.toLocaleString()} ms`
+      + (stale ? " · the shown graph changed: Run again" : "");
 }
 
 // Graph node of a timeline row (actor rows carry it, event / HLE rows by id)
@@ -2689,15 +3603,27 @@ function renderTimeline() {
   const hleBtn = document.querySelector('#timeline-tabs [data-mode="hles"]');
   hleBtn.disabled = hlesKnown && !hlesAvailable;
   hleBtn.title = hleBtn.disabled ? "Needs event reconstruction first (Analysis, step 2)" : "High-level events shown in the graph";
+  const shownTabs = { actors: actorsTabShown(), centrality: centralityTabShown(), temporal: temporalTabShown() };
+  for (const [tab, shown] of Object.entries(shownTabs)) document.querySelector(`#timeline-tabs .tab-wrap[data-tab="${tab}"]`).hidden = !shown;
+  if (timeline.mode in shownTabs && !shownTabs[timeline.mode]) { setTimelineMode("events"); return; }
+  renderCentralityStep();
+  renderPathStep();
+  renderTemporalStep();
+  renderProfileStep();
+  renderSplitStep();
   renderTimelineExport();
 
   const mode = timeline.mode;
   const actorsMode = mode === "actors";
   const all = timelineRows();
   const actors = actorRows();
-  const rows = actorsMode ? actors.rows : all[mode];
+  const centMode = mode === "centrality";
+  const cent = centralityRows();
+  const tempMode = mode === "temporal";
+  const temp = temporalRows();
+  const rows = actorsMode ? actors.rows : centMode ? cent.rows : tempMode ? temp.rows : all[mode];
   timeline.rows = rows;
-  timeline.nodeOf = actorsMode ? new Map() : all.nodeOf[mode];
+  timeline.nodeOf = actorsMode || centMode || tempMode ? new Map() : all.nodeOf[mode];
   // Tab counts come from the active graph (shown/total Event and HighLevelEvent
   // nodes), so they show before /api/timeline is fetched (the drawer is closed)
   const nodeCounts = { events: { shown: 0, total: 0 }, hles: { shown: 0, total: 0 } };
@@ -2713,29 +3639,58 @@ function renderTimeline() {
       span.textContent = actors.total ? `${actors.rows.length.toLocaleString()}/${actors.total.toLocaleString()}` : "";
       return;
     }
+    if (k === "temporal") {
+      span.textContent = temp.total ? `${temp.rows.length.toLocaleString()}/${temp.total.toLocaleString()}` : "";
+      return;
+    }
+    if (k === "centrality") {
+      span.textContent = cent.total ? `${cent.rows.length.toLocaleString()}/${cent.total.toLocaleString()}` : "";
+      return;
+    }
     const c = nodeCounts[k];
     span.textContent = c.total ? `${c.shown.toLocaleString()}/${c.total.toLocaleString()}` : "";
   });
-  const noun = mode === "hles" ? "high-level events" : actorsMode ? "IP addresses or users" : "low-level events";
+  const noun = mode === "hles" ? "high-level events" : actorsMode ? "IP addresses or users"
+    : centMode ? CENT_NOUN[state.centrality.show] || "nodes" : tempMode ? "bursts or gaps" : "low-level events";
+  $("centrality-bar").hidden = !centMode || !timelineOpen();
+  $("temporal-bar").hidden = !tempMode || !timelineOpen();
+  if (tempMode && timelineOpen()) renderTemporalBar();
   if (!timelineOpen()) return;
+  const c = state.centrality;
+  if (centMode) {
+    renderCentralityBar();
+    if (state.graph && !c.result && !c.busy && !c.error) runCentrality();   // first opening of the tab
+  }
 
-  // Actors come from the graph itself, so they do not wait for /api/timeline
+  // Actors and centrality come from the graph itself, so they do not wait for /api/timeline
   const hint = $("timeline-hint");
-  const tlError = actorsMode ? "" : timeline.error;
+  const tlError = actorsMode ? "" : centMode ? c.error : tempMode ? state.temporal.error : timeline.error;
   hint.classList.toggle("error", Boolean(tlError));
   hint.textContent = !state.db ? "Open a case to see its timeline."
     : tlError ? tlError
-    : !data && !actorsMode ? "Loading timeline…"
-    : rows.length === 0 ? `No ${noun} shown in the graph.` : "";
+    : centMode && !c.result ? "Computing centrality…"
+    : tempMode && !state.temporal.result ? "Not computed yet: Run."
+    : !data && !actorsMode && !centMode && !tempMode ? "Loading timeline…"
+    : rows.length === 0 ? (tempMode ? "No bursts or gaps found with these options."
+      : `No ${noun} shown in the graph${centMode ? " among the computed nodes" : ""}.`) : "";
   hint.hidden = !hint.textContent;
 
-  const fields = actorsMode ? ACTOR_FIELDS : !data ? [] : mode === "hles" ? data.grouped_fields : data.fields;
-  if (fields.join() !== timeline.fields.join()) {
+  const fields = actorsMode ? [...ACTOR_FIELDS, ...(profileShown() ? PROFILE_FIELDS : [])] : centMode ? CENT_FIELDS : tempMode ? TEMP_FIELDS : !data ? [] : mode === "hles" ? data.grouped_fields : data.fields;
+  const sortKey = centMode ? `|${c.sort}` : "";   // the sort arrow is in the header
+  if (fields.join() + sortKey !== timeline.fields.join() + (timeline.sortKey || "")) {
     timeline.fields = fields;
+    timeline.sortKey = sortKey;
     const tr = el("tr");
     fields.forEach((f) => {
-      const th = el("th", actorsMode && ACTOR_NUM.has(f) ? "num" : "", f);
+      const num = (actorsMode && (ACTOR_NUM.has(f) || PROFILE_NUM.has(f))) || (centMode && CENT_NUM.has(f)) || (tempMode && TEMP_NUM.has(f));
+      const th = el("th", num ? "num" : "", centMode ? CENT_HEAD[f] || f : f);
       th.style.width = `${TL_WIDTHS[f] || 160}px`;
+      if (centMode && f in CENT_KEY) {
+        th.classList.add("sortable");
+        th.dataset.sort = f;
+        th.title = `Rank by ${f}`;
+        th.setAttribute("aria-sort", c.sort === f ? "descending" : "none");
+      }
       tr.append(th);
     });
     $("timeline-thead").replaceChildren(tr);
@@ -2761,11 +3716,34 @@ function renderTimeline() {
     const node = rowNode(row);
     const tr = el("tr");
     tr.dataset.node = node;
-    if (node === selected) tr.classList.add("selected");
+    if (tempMode) {
+      tr.dataset.row = String(i);
+      const r = state.time.range;
+      if (r && r.from === row.item.windowFrom && r.to === row.item.windowTo) tr.classList.add("selected");
+    } else if (node === selected) tr.classList.add("selected");
     for (const f of fields) {
       const text = tlText(row[f]);
+      if (tempMode) {
+        const td = el("td", TEMP_NUM.has(f) ? "num" : f === "start" || f === "end" ? "mono" : "", text);
+        if (f === "kind") td.classList.add(`temporal-${text}`);
+        if (text.length > 20) td.title = text;
+        tr.append(td);
+        continue;
+      }
+      if (centMode) {
+        const td = el("td", CENT_NUM.has(f) ? "num" : "");
+        if (f === "name") {
+          const sw = el("span", "swatch");
+          sw.style.background = state.graph.getNodeAttribute(node, "color");
+          td.append(sw, text);
+          td.title = `${row.label}: ${text}`;
+        } else td.textContent = text;
+        tr.append(td);
+        continue;
+      }
       if (actorsMode) {
-        const td = el("td", ACTOR_NUM.has(f) ? "num" : "");
+        const td = el("td", ACTOR_NUM.has(f) || PROFILE_NUM.has(f) ? "num" : "");
+        if (f !== "actor" && text.length > 20) td.title = text;
         if (f === "actor") {
           const sw = el("span", "swatch");
           sw.style.background = state.graph.getNodeAttribute(node, "color");
@@ -2785,6 +3763,19 @@ function renderTimeline() {
 }
 
 // Show the selected node's row when it was picked in the graph (its page, then scroll)
+// The Actors tab (with the profile columns) appears with Show actor profiles (Analysis, step 6)
+function actorsTabShown() { return profileShown(); }
+
+function closeTimelineTab(tab) {
+  if (tab === "actors") { state.profile.tabDb = null; renderDetails(); }   // the inspector profile goes too
+  else if (tab === "centrality") state.centrality.tabDb = null;
+  else if (tab === "temporal") { state.temporal.tabDb = null; renderTime(); }   // histogram marks go too
+  const focusLost = document.activeElement && document.activeElement.closest("#timeline-tabs");
+  if (timeline.mode === tab) setTimelineMode("events");
+  scheduleTimeline();
+  if (focusLost) document.querySelector('#timeline-tabs [data-mode="events"]').focus();
+}
+
 function revealTimelineRow(node) {
   if (!timelineOpen()) return;
   const i = timeline.rows.findIndex((row) => rowNode(row) === node);
@@ -2800,6 +3791,24 @@ function renderTimelineExport() {
   const info = caseState.info;
   const hles = timeline.mode === "hles";
   const actorsMode = timeline.mode === "actors";
+  if (timeline.mode === "temporal") {
+    for (const fmt of ["json", "csv"]) {
+      const btn = $(`btn-export-${fmt}`);
+      btn.disabled = !state.db || !state.temporal.result;
+      btn.title = btn.disabled ? "Run the temporal analysis first"
+        : `Download every burst and gap, all scopes (${fmt.toUpperCase()})`;
+    }
+    return;
+  }
+  if (timeline.mode === "centrality") {
+    for (const fmt of ["json", "csv"]) {
+      const btn = $(`btn-export-${fmt}`);
+      btn.disabled = !state.db || !state.centrality.result;
+      btn.title = btn.disabled ? "Compute the centrality first"
+        : `Download every computed node with raw and normalized values (${fmt.toUpperCase()})`;
+    }
+    return;
+  }
   const off = actorsMode ? !state.db || !state.graph
     : !state.db || !info || caseState.busy || (hles && info.stage !== "reconstructed");
   const what = !info ? "" : hles ? "every high-level event, as the SigmaDFT _grouped output"
@@ -2816,7 +3825,9 @@ function renderTimelineExport() {
 function bindTimeline() {
   $("btn-toggle-timeline").addEventListener("click", () => toggleTimeline());
   // A tab opens the drawer on that tab; the open tab again closes it
-  document.querySelectorAll("#timeline-tabs button").forEach((b) => b.addEventListener("click", () => {
+  // x of a tab: hide it (Analysis opens it again; another case shows Actors again)
+  document.querySelectorAll("#timeline-tabs .tab-close").forEach((b) => b.addEventListener("click", () => closeTimelineTab(b.dataset.close)));
+  document.querySelectorAll("#timeline-tabs [role=tab]").forEach((b) => b.addEventListener("click", () => {
     if (b.disabled) return;
     if (timelineOpen() && timeline.mode === b.dataset.mode) { toggleTimeline(false); return; }
     if (timeline.mode !== b.dataset.mode) setTimelineMode(b.dataset.mode);
@@ -2824,10 +3835,34 @@ function bindTimeline() {
   }));
   $("btn-tl-prev").addEventListener("click", () => setTimelinePage(timeline.page - 1));
   $("btn-tl-next").addEventListener("click", () => setTimelinePage(timeline.page + 1));
-  const exportTab = (fmt) => (timeline.mode === "actors" ? exportActors(fmt) : exportCase(fmt, timeline.mode));
+  const exportTab = (fmt) => (timeline.mode === "actors" ? exportActors(fmt)
+    : timeline.mode === "centrality" ? exportCentrality(fmt)
+    : timeline.mode === "temporal" ? exportTemporal(fmt) : exportCase(fmt, timeline.mode));
+  // Centrality tab: a metric header ranks by it; options above the table
+  $("timeline-thead").addEventListener("click", (e) => {
+    const th = e.target.closest("th[data-sort]");
+    if (!th || timeline.mode !== "centrality") return;
+    state.centrality.sort = th.dataset.sort;
+    timeline.page = 0;
+    scheduleTimeline();
+  });
+  document.querySelectorAll("#centrality-show button").forEach((b) => b.addEventListener("click", () => {
+    state.centrality.show = b.dataset.show;
+    localStorage.setItem("graph2web.centralityShow", b.dataset.show);
+    timeline.page = 0;
+    scheduleTimeline();
+  }));
+  $("opt-actor-network").addEventListener("change", (e) => {
+    state.centrality.actorOnly = e.target.checked;
+    localStorage.setItem("graph2web.actorNetwork", String(e.target.checked));
+    runCentrality();
+  });
+  $("btn-centrality-run").addEventListener("click", runCentrality);
   $("btn-export-json").addEventListener("click", () => exportTab("json"));
   $("btn-export-csv").addEventListener("click", () => exportTab("csv"));
   $("timeline-tbody").addEventListener("click", (e) => {
+    const row = e.target.closest("tr[data-row]");
+    if (row && timeline.mode === "temporal") { const r = timeline.rows[Number(row.dataset.row)]; if (r) applyTemporalRow(r); return; }
     const tr = e.target.closest("tr[data-node]");
     if (tr && state.graph && state.graph.hasNode(tr.dataset.node)) selectNode(tr.dataset.node);
   });
@@ -2901,6 +3936,20 @@ function init() {
     $(id).addEventListener("change", () => localStorage.setItem(key, $(id).value));
   }
   showDisplayValues();
+  // Centrality choices, remembered between visits
+  const cs = state.centrality;
+  if (["entities", "events", "all"].includes(localStorage.getItem("graph2web.centralityShow"))) cs.show = localStorage.getItem("graph2web.centralityShow");
+  if (localStorage.getItem("graph2web.actorNetwork") === "false") cs.actorOnly = false;
+  if (["degree", "betweenness", "pagerank"].includes(localStorage.getItem("graph2web.sizeBy"))) cs.sizeBy = localStorage.getItem("graph2web.sizeBy");
+  $("opt-size-by").value = cs.sizeBy;
+  $("opt-size-by").addEventListener("change", (e) => {
+    cs.sizeBy = e.target.value;
+    localStorage.setItem("graph2web.sizeBy", cs.sizeBy);
+    if (!state.graph) return;
+    if (cs.sizeBy !== "degree" && !cs.result) { runCentrality(); return; }   // sizes follow when computed
+    applySizes();
+    refresh();
+  });
   $("opt-node-size").addEventListener("input", () => {
     showDisplayValues();
     if (state.graph) { applySizes(); refresh(); }

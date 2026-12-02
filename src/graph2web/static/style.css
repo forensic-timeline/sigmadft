@@ -312,6 +312,16 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 .step-row { display: flex; gap: 6px; margin-top: 6px; }
 .step-row select { flex: 1; min-width: 0; }
 .step-row button { padding: 3px 10px; font-size: var(--fs-sm); }
+/* Attack path: start / end rows, then options */
+.path-ends { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; margin: 6px 0 4px; font-size: var(--fs-sm); }
+.path-ends dt { color: var(--ink-soft); }
+.path-ends dd { margin: 0; }
+.path-end-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path-end-name.empty { color: var(--ink-faint); }
+.path-ends button { padding: 2px 8px; font-size: var(--fs-xs); }
+#step-path-body .check { padding: 2px 0; font-size: var(--fs-sm); }
+.path-pick { display: flex; gap: 6px; margin: -4px 0 12px; }
+.path-pick button { padding: 2px 8px; font-size: var(--fs-xs); }
 .step-row .icon-btn { flex: none; width: 30px; padding: 0; margin-left: auto; }   /* graph button always at the right end */
 #view-panel { margin-top: 10px; }
 #sidebar h3 { font-size: var(--fs-sm); font-weight: 600; margin: 0 0 4px; color: var(--ink-soft); }
@@ -573,3 +583,48 @@ pre, textarea, #cypher { font-variant-ligatures: none; font-feature-settings: "l
 #timeline-tbody tr.selected td { background: var(--raised); box-shadow: inset 0 1px 0 var(--ink), inset 0 -1px 0 var(--ink); }
 #timeline-hint { margin: 6px 0 0; }
 #timeline-hint.error { color: var(--danger); }
+/* Centrality tab: options row above the table, sortable metric headers */
+#centrality-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 6px; font-size: var(--fs-sm); }
+#centrality-bar[hidden] { display: none; }
+#centrality-bar .seg button { padding: 2px 10px; }
+#centrality-bar .check { padding: 0; }
+#btn-centrality-run { padding: 2px 10px; }
+#centrality-meta { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+#centrality-meta.stale { color: var(--ink-soft); }
+#timeline-table th.sortable { cursor: pointer; }
+#timeline-table th.sortable:hover { color: var(--ink); }
+#timeline-table th[aria-sort="descending"] { color: var(--ink); }
+#timeline-table th[aria-sort="descending"]::after { content: " ↓"; }
+.size-by select { grid-column: 1 / 3; margin-top: 4px; }
+.step-status.error { color: var(--danger); }
+/* Temporal tab: options row (same look as the centrality one); histogram marks */
+#temporal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 6px; font-size: var(--fs-sm); }
+#temporal-bar[hidden] { display: none; }
+#temporal-bar .seg button { padding: 2px 10px; }
+#temporal-bar .check { padding: 0; }
+#temporal-bar label.inline { display: flex; align-items: center; gap: 5px; color: var(--ink-soft); }
+#temporal-bar select { font-size: var(--fs-sm); }
+#btn-temporal-run { padding: 2px 10px; }
+#temporal-meta { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+#temporal-meta.stale { color: var(--ink-soft); }
+#time-hist .burst-mark { fill: var(--danger); }
+#time-hist .gap-band { fill: url(#gap-hatch); }
+#time-hist #gap-hatch line { stroke: var(--ink-faint); stroke-width: 1; }
+#timeline-table td.temporal-burst { color: var(--danger); font-weight: 600; }
+#timeline-table td.temporal-gap { color: var(--ink-soft); font-weight: 600; }
+/* HLE per actor: option line in the step */
+.opt-line { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-sm); color: var(--ink-soft); }
+.opt-line .seg button { padding: 2px 8px; font-size: var(--fs-xs); }
+/* Actor profile in the inspector: short lists */
+.profile-list { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.profile-list li { display: flex; gap: 8px; justify-content: space-between; padding: 1px 0; }
+.profile-list li span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-list li span:last-child { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+/* Timeline tabs that can be closed: tab + x share the underline of the open tab */
+#timeline-tabs .tab-wrap { display: flex; align-items: stretch; }
+#timeline-tabs .tab-wrap[hidden] { display: none; }
+#timeline-tabs .tab-wrap [role="tab"] { padding-right: 4px; }
+#timeline-tabs .tab-close { padding: 0 6px 0 2px; color: var(--ink-faint); }
+#timeline-tabs .tab-close svg { display: block; }
+#timeline-tabs .tab-close:hover { color: var(--ink); }
+#timeline-panel:not(.collapsed) #timeline-tabs .tab-wrap:has([aria-selected="true"]) .tab-close { border-bottom-color: var(--ink); }

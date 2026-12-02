@@ -133,6 +133,14 @@
             <h3>Display</h3>
             <label class="check"><input id="opt-labels" type="checkbox" checked> Node labels</label>
             <label class="check"><input id="opt-edge-labels" type="checkbox" checked> Relationship names on hover</label>
+            <div class="range size-by">
+              <label for="opt-size-by">Size by</label>
+              <select id="opt-size-by" title="What the node size shows (centrality from the Centrality tab of the Timeline)">
+                <option value="degree">Degree</option>
+                <option value="betweenness">Betweenness</option>
+                <option value="pagerank">PageRank</option>
+              </select>
+            </div>
             <div class="range">
               <label for="opt-node-size">Node size</label><output id="opt-node-size-val" for="opt-node-size"></output>
               <input id="opt-node-size" type="range" min="10" max="300" step="10" value="100">
@@ -210,6 +218,69 @@
                   </div>
                   </div>
                 </li>
+                <li id="step-centrality" class="step">
+                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-centrality-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="3.5" x2="14" y2="3.5"/><line x1="2" y1="8" x2="10.5" y2="8"/><line x1="2" y1="12.5" x2="6.5" y2="12.5"/></svg><span class="step-title">Centrality ranking</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
+                  <div id="step-centrality-body" class="step-body" hidden>
+                  <p id="centrality-status" class="step-status"></p>
+                  <div class="step-row">
+                    <button id="btn-centrality" type="button" title="Rank the shown nodes by degree, betweenness, PageRank and closeness, in the Centrality tab of the Timeline">Show ranking</button>
+                  </div>
+                  </div>
+                </li>
+                <li id="step-path" class="step">
+                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-path-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.75"/><circle cx="12.5" cy="3.5" r="1.75"/><path d="M5.25 12.5h4a2.25 2.25 0 0 0 0-4.5h-2.5a2.25 2.25 0 0 1 0-4.5h4"/></svg><span class="step-title">Attack path</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
+                  <div id="step-path-body" class="step-body" hidden>
+                  <p id="path-status" class="step-status"></p>
+                  <dl class="path-ends">
+                    <dt>Start</dt><dd id="path-start-name" class="path-end-name"></dd>
+                    <dd><button id="btn-path-start" type="button" title="Use the node selected in the graph as the start (an attacker IP, for example)">Use selected</button></dd>
+                    <dt>End</dt><dd id="path-end-name" class="path-end-name"></dd>
+                    <dd><button id="btn-path-end" type="button" title="Use the node selected in the graph as the end (a user or an event, for example)">Use selected</button></dd>
+                  </dl>
+                  <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which link almost everything"><input id="opt-path-actor" type="checkbox" checked> Actor network only</label>
+                  <label class="check" title="Events and high-level events inside the path must be anomalies (rule level low or higher); needs anomaly detection"><input id="opt-path-anomaly" type="checkbox" checked> Through anomaly events only</label>
+                  <div class="step-row">
+                    <button id="btn-path" type="button" title="Show every shortest path between start and end in the shown graph">Find paths</button>
+                    <button id="btn-path-swap" type="button" title="Swap start and end">Swap</button>
+                  </div>
+                  </div>
+                </li>
+                <li id="step-temporal" class="step">
+                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-temporal-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="1.5,10 4,10 5.5,4 7.5,13 9,8 10,10 14.5,10"/></svg><span class="step-title">Temporal analysis</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
+                  <div id="step-temporal-body" class="step-body" hidden>
+                  <p id="temporal-status" class="step-status"></p>
+                  <div class="step-row">
+                    <button id="btn-temporal" type="button" title="Find bursts (sudden rise of events) and gaps (unusual silence) in the shown events, in the Temporal tab of the Timeline">Show bursts &amp; gaps</button>
+                  </div>
+                  </div>
+                </li>
+                <li id="step-profile" class="step">
+                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-profile-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.5" r="2.75"/><path d="M2.75 14c.6-2.9 2.7-4.5 5.25-4.5s4.65 1.6 5.25 4.5"/></svg><span class="step-title">Actor profile</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
+                  <div id="step-profile-body" class="step-body" hidden>
+                  <p id="profile-status" class="step-status"></p>
+                  <div class="step-row">
+                    <button id="btn-profile" type="button" title="Profile every IP address and user: activity span, event types, targets, linked actors; in the Actors tab and the inspector">Show actor profiles</button>
+                  </div>
+                  </div>
+                </li>
+                <li id="step-split" class="step">
+                  <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-split-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="3.5" rx="0.75"/><rect x="2" y="10" width="5" height="3.5" rx="0.75"/><rect x="9" y="10" width="5" height="3.5" rx="0.75"/><line x1="4.5" y1="6" x2="4.5" y2="10"/><line x1="11.5" y1="6" x2="11.5" y2="10"/></svg><span class="step-title">HLE per actor</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
+                  <div id="step-split-body" class="step-body" hidden>
+                  <p id="split-status" class="step-status"></p>
+                  <div class="opt-line">
+                    <span class="opt-name">Actor of an event</span>
+                    <div id="split-key" class="seg" role="radiogroup" aria-label="Actor of an event with both an IP address and a user">
+                      <button type="button" role="radio" data-key="ip" title="An event with both an IP address and a user (an SSH login) belongs to the IP">IP first</button>
+                      <button type="button" role="radio" data-key="user" title="An event with both an IP address and a user belongs to the user">User first</button>
+                    </div>
+                  </div>
+                  <div class="step-row">
+                    <button id="btn-split" type="button" title="Split every high-level event by actor and show each actor's chain of high-level events">Split per actor</button>
+                    <button id="btn-split-json" type="button" title="Download the per-actor high-level events (JSON)">JSON</button>
+                    <button id="btn-split-csv" type="button" title="Download the per-actor high-level events (CSV)">CSV</button>
+                  </div>
+                  </div>
+                </li>
               </ol>
               <p id="case-error" class="hint error" role="alert" hidden></p>
             </div>
@@ -284,8 +355,21 @@
                     title="Low-level events (log lines) shown in the graph">Low-level events <span class="tab-count" data-count="events"></span></button>
             <button type="button" role="tab" aria-selected="false" aria-controls="timeline-body" data-mode="hles"
                     title="High-level events shown in the graph">High-level events <span class="tab-count" data-count="hles"></span></button>
-            <button type="button" role="tab" aria-selected="false" aria-controls="timeline-body" data-mode="actors"
-                    title="IP addresses and users shown in the graph, with the events they performed">Actors <span class="tab-count" data-count="actors"></span></button>
+            <span class="tab-wrap" data-tab="actors" hidden>
+              <button type="button" role="tab" aria-selected="false" aria-controls="timeline-body" data-mode="actors"
+                      title="IP addresses and users shown in the graph, with the events they performed">Actors <span class="tab-count" data-count="actors"></span></button>
+              <button type="button" class="tab-close" data-close="actors" aria-label="Close the Actors tab" title="Close the Actors tab (Analysis opens it again)"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg></button>
+            </span>
+            <span class="tab-wrap" data-tab="centrality" hidden>
+              <button type="button" role="tab" aria-selected="false" aria-controls="timeline-body" data-mode="centrality"
+                      title="Most central nodes of the shown graph: degree, betweenness, PageRank, closeness">Centrality <span class="tab-count" data-count="centrality"></span></button>
+              <button type="button" class="tab-close" data-close="centrality" aria-label="Close the Centrality tab" title="Close the Centrality tab (Analysis opens it again)"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg></button>
+            </span>
+            <span class="tab-wrap" data-tab="temporal" hidden>
+              <button type="button" role="tab" aria-selected="false" aria-controls="timeline-body" data-mode="temporal"
+                      title="Bursts and gaps of the shown events">Temporal <span class="tab-count" data-count="temporal"></span></button>
+              <button type="button" class="tab-close" data-close="temporal" aria-label="Close the Temporal tab" title="Close the Temporal tab (Analysis opens it again)"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg></button>
+            </span>
           </div>
           <div class="timeline-export" role="group" aria-label="Export all rows of the open tab">
             <span>Export all</span>
@@ -294,6 +378,44 @@
           </div>
         </div>
         <div id="timeline-body">
+          <div id="centrality-bar" role="group" aria-label="Centrality options" hidden>
+            <div id="centrality-show" class="seg" role="radiogroup" aria-label="Nodes in the ranking">
+              <button type="button" role="radio" data-show="entities" title="IP addresses, users, pages, user agents, services">Entities</button>
+              <button type="button" role="radio" data-show="events" title="Low-level events">Events</button>
+              <button type="button" role="radio" data-show="all" title="Every shown node">All</button>
+            </div>
+            <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which would make events and log files look central"><input id="opt-actor-network" type="checkbox" checked> Actor network only</label>
+            <button id="btn-centrality-run" type="button" title="Compute again on the shown nodes and relationships">Run</button>
+            <span id="centrality-meta"></span>
+          </div>
+          <div id="temporal-bar" role="group" aria-label="Temporal analysis options" hidden>
+            <div id="temporal-kind" class="seg" role="radiogroup" aria-label="Rows">
+              <button type="button" role="radio" data-kind="all">Both</button>
+              <button type="button" role="radio" data-kind="burst" title="Sudden rise of events: a time bin far busier than usual">Bursts</button>
+              <button type="button" role="radio" data-kind="gap" title="Unusual silence between two events">Gaps</button>
+            </div>
+            <label class="inline">Scope <select id="temporal-scope">
+              <option value="all">All scopes</option>
+              <option value="overall">All events</option>
+              <option value="actor">Per actor (bursts)</option>
+              <option value="log">Per log file (gaps)</option>
+            </select></label>
+            <label class="inline" title="Time bin of the burst counts; Auto picks one from the event density">Bin <select id="temporal-bin">
+              <option value="auto">Auto</option>
+              <option value="1000">1 s</option>
+              <option value="60000">1 min</option>
+              <option value="3600000">1 h</option>
+            </select></label>
+            <label class="inline" title="A gap is never shorter than this">Min gap <select id="temporal-mingap">
+              <option value="60000">1 min</option>
+              <option value="600000">10 min</option>
+              <option value="3600000">1 h</option>
+              <option value="86400000">1 day</option>
+            </select></label>
+            <label class="check" title="Only events detected as anomalies (rule level low or higher); needs anomaly detection"><input id="opt-temporal-anomaly" type="checkbox"> Anomaly events only</label>
+            <button id="btn-temporal-run" type="button" title="Compute again on the shown events">Run</button>
+            <span id="temporal-meta"></span>
+          </div>
           <div id="timeline-scroll" tabindex="0">
             <table id="timeline-table">
               <thead id="timeline-thead"></thead>
@@ -434,6 +556,9 @@
   <script src="/static/vendor/sigma.min.js"></script>
   <script src="/static/layouts.js"></script>
   <script src="/static/communities.js"></script>
+  <script src="/static/centrality.js"></script>
+  <script src="/static/paths.js"></script>
+  <script src="/static/temporal.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
