@@ -120,6 +120,7 @@ const state = {
     result: null,        // facts of the last search, for the step status
     error: "",
   },
+  labelMode: "auto",    // node labels: auto | always | off
   profile: { tabDb: null },   // case whose actor profiles were opened from Analysis
   split: {
     key: "ip",           // actor of an event with both an IP and a user: ip | user
@@ -381,7 +382,6 @@ function buildGraph(data) {
     nodeProgramClasses: { border: NodeBorderProgram },
     defaultEdgeType: "arrow",
     renderEdgeLabels: true,
-    renderLabels: $("opt-labels").checked,
     labelColor: { color: T.label },
     edgeLabelColor: { color: T.edgeLabel },
     labelFont: '"Atkinson Hyperlegible Next", system-ui, sans-serif',
@@ -717,7 +717,8 @@ function nodeReducer(id, data) {
   } else if (focus) {
     res.zIndex = 1;
     res.forceLabel = true;
-  }
+  } else if (state.labelMode === "always") res.forceLabel = true;
+  else if (state.labelMode === "off") res.label = "";
   if (state.selected && state.selected.kind === "node" && id === state.selected.id) res.highlighted = true;
   return res;
 }
@@ -3927,7 +3928,18 @@ function init() {
     if (e.key === "Escape" && !$("analysis-panel").hidden) { setAnalysisOpen(false); $("btn-analysis").focus(); return; }
     if (e.key === "Escape" && !typing) clearSelection();
   });
-  $("opt-labels").addEventListener("change", (e) => state.renderer && state.renderer.setSetting("renderLabels", e.target.checked));
+  // Node labels: auto (sigma: size threshold + label grid, more when zoomed in) |
+  // always (forceLabel on every shown node) | off (hovered / selected keep theirs)
+  const renderLabelMode = () => document.querySelectorAll("#label-mode button")
+    .forEach((b) => b.setAttribute("aria-checked", String(b.dataset.labels === state.labelMode)));
+  if (["auto", "always", "off"].includes(localStorage.getItem("graph2web.labels"))) state.labelMode = localStorage.getItem("graph2web.labels");
+  renderLabelMode();
+  document.querySelectorAll("#label-mode button").forEach((b) => b.addEventListener("click", () => {
+    state.labelMode = b.dataset.labels;
+    localStorage.setItem("graph2web.labels", state.labelMode);
+    renderLabelMode();
+    refresh();
+  }));
   $("opt-edge-labels").addEventListener("change", refresh);
   // Display sliders, remembered between visits
   for (const [id, key] of [["opt-node-size", "graph2web.nodeSize"], ["opt-spacing", "graph2web.spacing"]]) {

@@ -131,7 +131,14 @@
           </div>
           <div class="subsection">
             <h3>Display</h3>
-            <label class="check"><input id="opt-labels" type="checkbox" checked> Node labels</label>
+            <div class="opt-line label-mode">
+              <span class="opt-name" id="label-mode-name">Node labels</span>
+              <div id="label-mode" class="seg" role="radiogroup" aria-labelledby="label-mode-name">
+                <button type="button" role="radio" data-labels="auto" title="Labels of nodes large enough on screen, more as you zoom in (they do not overlap)">Auto</button>
+                <button type="button" role="radio" data-labels="always" title="Every shown node has its label, whatever the zoom (crowded on a large graph)">Always</button>
+                <button type="button" role="radio" data-labels="off" title="No node labels (hovered and selected nodes still show theirs)">Off</button>
+              </div>
+            </div>
             <label class="check"><input id="opt-edge-labels" type="checkbox" checked> Relationship names on hover</label>
             <div class="range size-by">
               <label for="opt-size-by">Size by</label>

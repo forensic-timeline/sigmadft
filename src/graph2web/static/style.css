@@ -628,3 +628,5 @@ pre, textarea, #cypher { font-variant-ligatures: none; font-feature-settings: "l
 #timeline-tabs .tab-close svg { display: block; }
 #timeline-tabs .tab-close:hover { color: var(--ink); }
 #timeline-panel:not(.collapsed) #timeline-tabs .tab-wrap:has([aria-selected="true"]) .tab-close { border-bottom-color: var(--ink); }
+.opt-line.label-mode { margin: 0 0 4px; padding: 3px 4px 0; }
+.label-mode .opt-name { flex: 1; }
