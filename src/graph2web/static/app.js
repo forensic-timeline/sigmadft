@@ -62,6 +62,8 @@ function labelColor(label) { return label in LABEL_SLOT ? T.palette[LABEL_SLOT[l
 const BASE_SIZE = { HighLevelEvent: 8, IPAddress: 7, User: 7 };
 // One zoom step for the + / − buttons and one mouse-wheel tick (sigma defaults: 1.5 and 1.7)
 const ZOOM_STEP = 1.1;
+// Relationship labels Always: warn above this many shown relationships
+const EDGE_LABEL_WARN = 2000;
 
 const EXAMPLES = [
   ["High-level event chain", "MATCH (h:HighLevelEvent)-[r:FOLLOWED_BY]->(n) RETURN h, r, n"],
@@ -123,6 +125,7 @@ const state = {
     error: "",
   },
   labelMode: "auto",    // node labels: auto | always | off
+  edgeLabelMode: "hover", // relationship labels: hover | auto | always | off
   profile: { tabDb: null },   // case whose actor profiles were opened from Analysis
   split: {
     key: "ip",           // actor of an event with both an IP and a user: ip | user
@@ -743,9 +746,18 @@ function edgeReducer(id, data) {
   } else if (touches) {
     res.color = T.edgeTouch; res.size = 1.6;
   }
-  // Relationship names only when readable: hidden around hubs with many neighbors
+  // Relationship labels (a selected relationship always keeps its own):
+  // hover = relationships of the focused node, hidden around hubs with many neighbors;
+  // auto = also where sigma shows both end labels (sigma's own rule); always = forced
+  // on every shown relationship; off = none. Dimmed ones never have a label.
   const crowded = touches && state.neighbors.size > 15;
-  if (!$("opt-edge-labels").checked || (!touches && !selectedEdge) || (crowded && !selectedEdge)) res.label = "";
+  const mode = state.edgeLabelMode;
+  if (selectedEdge) return res;
+  if (focus && !touches) res.label = "";
+  else if (mode === "off") res.label = "";
+  else if (mode === "always") res.forceLabel = true;
+  else if (crowded) res.label = "";
+  else if (mode === "hover" && !touches) res.label = "";
   return res;
 }
 
@@ -2668,15 +2680,24 @@ function scheduleTimeline() {
 
 // Status bar: nodes / relationships shown in the active graph (full case or query
 // result) after the label, relationship and time filters, "shown/total" when filtered
+// Shown relationships of the active graph (label, relationship, time and keyword filters)
+function shownEdgeCount() {
+  const g = state.graph;
+  if (!g) return 0;
+  let n = 0;
+  g.forEachEdge((id, a, s, t) => {
+    if (!state.hiddenTypes.has(a.relType) && !nodeHidden(s) && !nodeHidden(t)) n++;
+  });
+  return n;
+}
+
 function renderGraphCount() {
   const g = state.graph, out = $("graph-count");
   $("btn-export-graph").disabled = !g;
   if (!g) { out.textContent = ""; return; }
-  let nodes = 0, edges = 0;
+  let nodes = 0;
   g.forEachNode((id) => { if (!nodeHidden(id)) nodes++; });
-  g.forEachEdge((id, a, s, t) => {
-    if (!state.hiddenTypes.has(a.relType) && !nodeHidden(s) && !nodeHidden(t)) edges++;
-  });
+  const edges = shownEdgeCount();
   const part = (n, total, noun) => `${n === total ? "" : `${n.toLocaleString()}/`}${total.toLocaleString()} ${noun}`;
   out.textContent = `${state.view === "query" ? `${state.viewName || "Query result"}: ` : ""}${part(nodes, g.order, "nodes")}, ${part(edges, g.size, "relationships")}`;
 }
@@ -4404,7 +4425,24 @@ function init() {
     renderLabelMode();
     refresh();
   }));
-  $("opt-edge-labels").addEventListener("change", refresh);
+  // Relationship labels: hover (default) | auto | always | off
+  const renderEdgeLabelMode = () => document.querySelectorAll("#edge-label-mode button")
+    .forEach((b) => b.setAttribute("aria-checked", String(b.dataset.edgeLabels === state.edgeLabelMode)));
+  if (["hover", "auto", "always", "off"].includes(localStorage.getItem("graph2web.edgeLabels"))) {
+    state.edgeLabelMode = localStorage.getItem("graph2web.edgeLabels");
+  }
+  renderEdgeLabelMode();
+  document.querySelectorAll("#edge-label-mode button").forEach((b) => b.addEventListener("click", () => {
+    state.edgeLabelMode = b.dataset.edgeLabels;
+    localStorage.setItem("graph2web.edgeLabels", state.edgeLabelMode);
+    renderEdgeLabelMode();
+    refresh();
+    // Always draws every shown relationship name each frame: say so on a large graph
+    const shown = shownEdgeCount();
+    if (state.edgeLabelMode === "always" && shown > EDGE_LABEL_WARN) {
+      setStatus(`Relationship labels: Always on ${shown.toLocaleString()} shown relationships may be slow. Hover or Auto is lighter.`);
+    }
+  }));
   // Display sliders, remembered between visits
   for (const [id, key] of [["opt-node-size", "graph2web.nodeSize"], ["opt-spacing", "graph2web.spacing"]]) {
     const saved = localStorage.getItem(key);

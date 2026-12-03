@@ -666,3 +666,9 @@ pre, textarea, #cypher { font-variant-ligatures: none; font-feature-settings: "l
 #timeline-panel:not(.collapsed) #timeline-tabs .tab-wrap:has([aria-selected="true"]) .tab-close { border-bottom-color: var(--ink); }
 .opt-line.label-mode { margin: 0 0 4px; padding: 3px 4px 0; }
 .label-mode .opt-name { flex: 1; }
+/* Node / relationship labels: name above a full-width segment (four buttons do not fit
+   beside the name in the sidebar) */
+.opt-line.label-mode { flex-wrap: wrap; gap: 4px 8px; }
+.label-mode .opt-name { flex: 1 0 100%; }
+.label-mode .seg { display: flex; width: 100%; }
+.label-mode .seg button { flex: 1; }

@@ -139,7 +139,15 @@
                 <button type="button" role="radio" data-labels="off" title="No node labels (hovered and selected nodes still show theirs)">Off</button>
               </div>
             </div>
-            <label class="check"><input id="opt-edge-labels" type="checkbox" checked> Relationship names on hover</label>
+            <div class="opt-line label-mode">
+              <span class="opt-name" id="edge-label-mode-name">Relationship labels</span>
+              <div id="edge-label-mode" class="seg" role="radiogroup" aria-labelledby="edge-label-mode-name">
+                <button type="button" role="radio" data-edge-labels="hover" title="Relationships of the hovered or selected node (hidden when it has more than 15 neighbors)">Hover</button>
+                <button type="button" role="radio" data-edge-labels="auto" title="Relationships whose two nodes show their labels (follows Node labels, more as you zoom in), plus Hover">Auto</button>
+                <button type="button" role="radio" data-edge-labels="always" title="Every shown relationship has its label (crowded and slower on a large graph)">Always</button>
+                <button type="button" role="radio" data-edge-labels="off" title="No relationship labels (a selected relationship still shows its own)">Off</button>
+              </div>
+            </div>
             <div class="range size-by">
               <label for="opt-size-by">Size by</label>
               <select id="opt-size-by" title="What the node size shows (centrality from the Centrality tab of the Timeline)">
