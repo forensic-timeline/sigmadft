@@ -60,6 +60,8 @@ const LABEL_SLOT = {
 };
 function labelColor(label) { return label in LABEL_SLOT ? T.palette[LABEL_SLOT[label]] : T.other; }
 const BASE_SIZE = { HighLevelEvent: 8, IPAddress: 7, User: 7 };
+// One zoom step for the + / − buttons and one mouse-wheel tick (sigma defaults: 1.5 and 1.7)
+const ZOOM_STEP = 1.1;
 
 const EXAMPLES = [
   ["High-level event chain", "MATCH (h:HighLevelEvent)-[r:FOLLOWED_BY]->(n) RETURN h, r, n"],
@@ -388,6 +390,7 @@ function buildGraph(data) {
     labelSize: 11,
     edgeLabelSize: 10,
     labelRenderedSizeThreshold: 7,
+    zoomingRatio: ZOOM_STEP,  // mouse wheel: same step as the + / − buttons
     hideEdgesOnMove: big,
     defaultDrawNodeHover: drawNodeHover,
     zIndex: true,
@@ -4349,8 +4352,8 @@ function init() {
     else startLayout();
   });
   // Floating zoom buttons: same camera zoom as the mouse wheel, animated
-  $("btn-zoom-in").addEventListener("click", () => { if (state.renderer) state.renderer.getCamera().animatedZoom({ duration: 200 }); });
-  $("btn-zoom-out").addEventListener("click", () => { if (state.renderer) state.renderer.getCamera().animatedUnzoom({ duration: 200 }); });
+  $("btn-zoom-in").addEventListener("click", () => { if (state.renderer) state.renderer.getCamera().animatedZoom({ factor: ZOOM_STEP, duration: 200 }); });
+  $("btn-zoom-out").addEventListener("click", () => { if (state.renderer) state.renderer.getCamera().animatedUnzoom({ factor: ZOOM_STEP, duration: 200 }); });
   $("btn-zoom-fit").addEventListener("click", fitVisible);
   bindRotate();
   document.querySelectorAll("#color-mode button").forEach((btn) => btn.addEventListener("click", () => setColorMode(btn.dataset.mode)));
