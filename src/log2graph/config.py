@@ -10,7 +10,9 @@ options. The defaults are the user's local Neo4j instance.
 import os
 from pathlib import Path
 
-NEO4J_URI = os.environ.get("LOG2GRAPH_NEO4J_URI", "bolt://localhost:7687")
+# 127.0.0.1, not localhost: on Windows localhost resolves to ::1 first, and a Neo4j
+# that listens on IPv4 only refuses it after ~2 s for every new connection.
+NEO4J_URI = os.environ.get("LOG2GRAPH_NEO4J_URI", "bolt://127.0.0.1:7687")
 NEO4J_USER = os.environ.get("LOG2GRAPH_NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.environ.get("LOG2GRAPH_NEO4J_PASSWORD", "adminkami")
 

@@ -207,6 +207,14 @@ input[type="checkbox"] { accent-color: var(--ink); margin: 0; }
 .case-list .case-name { font-weight: 600; overflow-wrap: anywhere; }
 .case-list .case-sub { grid-column: 2; color: var(--ink-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .case-list .empty { color: var(--ink-soft); }
+.case-list .empty.error { color: var(--danger); }
+.case-list[aria-busy="true"] .empty::before {
+  content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; vertical-align: -1px;
+  border: 1.5px solid var(--line); border-top-color: var(--ink); border-radius: 50%;
+  animation: case-spin 0.8s linear infinite;
+}
+@keyframes case-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .case-list[aria-busy="true"] .empty::before { animation: none; } }
 #db-dialog code, #new-case-dialog code, #export-graph-dialog code { font-family: var(--mono); font-size: var(--fs-xs); }
 #db-form label, #new-case-form > label:not(.check) { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; color: var(--ink-soft); font-size: var(--fs-sm); }
 #db-form input, #new-case-form input { font-size: var(--fs-md); }
@@ -269,7 +277,12 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
    then the two steps (each needs the previous one) and the export. Moves below the query banner. */
 #analysis-float { position: absolute; z-index: 7; top: 10px; left: 10px; max-height: calc(100% - 20px);
                   display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-#stage:has(#view-banner:not([hidden])) #analysis-float { top: 58px; max-height: calc(100% - 68px); }
+/* The result banner is kept between the Analysis button (left) and the floating legends
+   (right, 260px); only when the graph area is too narrow for that does the button move
+   below the banner */
+@container graph-area (max-width: 820px) {
+  #graph-area:has(#view-banner:not([hidden])) #analysis-float { top: 58px; max-height: calc(100% - 68px); }
+}
 #btn-analysis {
   display: flex; align-items: center; gap: 7px; padding: 5px 10px; font-weight: 600;
   background: var(--panel); border-color: var(--line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
@@ -348,13 +361,17 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 
 /* graph stage */
 #stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
-#graph-area { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+#graph-area { position: relative; flex: 1; min-height: 0; overflow: hidden;
+              container: graph-area / inline-size; }
 #graph { position: absolute; inset: 0; background: var(--canvas); }
 #view-banner {
   position: absolute; z-index: 5; top: 10px; left: 50%; transform: translateX(-50%);
-  display: flex; gap: 12px; align-items: center; padding: 6px 8px 6px 12px; white-space: nowrap;
+  display: flex; gap: 12px; align-items: center; padding: 6px 8px 6px 12px;
+  width: max-content; max-width: max(260px, calc(100% - 2 * 280px));
   background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
 }
+#view-banner-text { min-width: 0; overflow-wrap: anywhere; }
+#view-banner button { flex: none; white-space: nowrap; }
 
 /* loading indicator: bottom center of the graph; the old graph is dimmed while data loads */
 #stage.busy #graph { opacity: 0.35; pointer-events: none; }

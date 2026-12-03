@@ -1962,11 +1962,25 @@ function backToFull() {
 // ---------------------------------------------------------------------------
 // Loading
 // ---------------------------------------------------------------------------
+let databasesRequest = 0;
+
 async function loadDatabases({ pick = true } = {}) {
-  const dbs = await api("/api/databases");
+  // The picker opens at once and says it is connecting: the first request has to open
+  // the Neo4j connection, which can take a while. A picker closed meanwhile stays closed.
+  const req = ++databasesRequest;
+  if (pick) showCasePickerMessage("Connecting to Neo4j…", { busy: true });
+  let dbs;
+  try {
+    dbs = await api("/api/databases");
+  } catch (err) {
+    if (pick && req === databasesRequest && $("case-dialog").open) {
+      showCasePickerMessage(`${err.message}. Change it in Settings > Database.`, { error: true });
+    }
+    throw err;
+  }
   if (dbs.length === 0) setStatus(`No '${state.dbPrefix}*' database yet. Make one with New case… in this dialog.`);
   // No case is loaded until the user picks one (a large case takes a while to load)
-  if (pick) openCasePicker(dbs);
+  if (pick && req === databasesRequest && $("case-dialog").open) openCasePicker(dbs);
   return dbs;
 }
 
@@ -1980,14 +1994,30 @@ function renderCaseButton() {
   $("btn-case").title = state.db ? `${state.db}: click to choose another case` : "Choose a case";
 }
 
+function showCaseDialog() {
+  if (!$("case-dialog").open) $("case-dialog").showModal();
+}
+
+// Picker with a message instead of the case list (connecting, or the connection failed)
+function showCasePickerMessage(text, { busy = false, error = false } = {}) {
+  const list = $("case-list");
+  const msg = el("p", error ? "empty error" : "empty", text);
+  list.setAttribute("aria-busy", String(busy));
+  list.replaceChildren(list.querySelector("legend"), msg);
+  $("btn-case-open").disabled = true;
+  showCaseDialog();
+  if (!list.contains(document.activeElement)) $("btn-case-cancel").focus();
+}
+
 function openCasePicker(dbs) {
   const saved = localStorage.getItem("graph2web.db");
   const chosen = dbs.includes(state.db) ? state.db : dbs.includes(saved) ? saved : dbs[0];
   const list = $("case-list");
+  list.setAttribute("aria-busy", "false");
   $("btn-case-open").disabled = dbs.length === 0;
   if (dbs.length === 0) {
     list.replaceChildren(list.querySelector("legend"), el("p", "empty", "No case yet. Upload a Plaso timeline CSV with New case."));
-    $("case-dialog").showModal();
+    showCaseDialog();
     $("btn-case-new").focus();
     return;
   }
@@ -2005,7 +2035,7 @@ function openCasePicker(dbs) {
     label.addEventListener("dblclick", () => $("case-form").requestSubmit());
     return label;
   }));
-  $("case-dialog").showModal();
+  showCaseDialog();
   const checked = list.querySelector("input:checked");
   if (checked) checked.focus();
 }
