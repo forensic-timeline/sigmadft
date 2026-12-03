@@ -260,7 +260,7 @@ function shorten(text, n = 40) {
 function fullCaption(labels, p) {
   const label = primaryLabel(labels);
   if (label === "HighLevelEvent") return `HLE ${p.hle_id}: ${p.type ?? ""}`;
-  if ("event_id" in p) return `#${p.event_id} ${p.sigmadft_type || p.pattern || p.log_type || ""}`;
+  if ("event_id" in p) return `LLE ${p.event_id}: ${p.sigmadft_type || p.pattern || p.log_type || ""}`;
   return p.ip ?? p.username ?? p.path ?? p.value ?? p.name ?? caption(labels, p);
 }
 
@@ -275,7 +275,7 @@ function caption(labels, p) {
     case "Service": return p.name;
     case "LogFile": return String(p.path ?? "").split("/").pop();
     default:
-      if ("event_id" in p) return `#${p.event_id} ${shorten(p.sigmadft_type || p.pattern || p.log_type || "", 36)}`;
+      if ("event_id" in p) return `LLE ${p.event_id}: ${shorten(p.sigmadft_type || p.pattern || p.log_type || "", 36)}`;
       return shorten(Object.values(p)[0], 30);
   }
 }

@@ -161,10 +161,12 @@ class MergeHighLevelTimeline:
     def group_consecutive_by_type(timeline: HighLevelTimeline) -> HighLevelTimeline:
         """Group adjacent events (in output order) that have the same type.
 
-        Each group becomes one event copied from its first event (id,
-        evidence_message, keys, description, type_candidate, ...), with
+        Each group becomes one event copied from its first event
+        (evidence_message, keys, description, type_candidate, ...), with
         date_time_max taken from the last event, plus ids (all member ids)
-        and count. The input timeline is not modified.
+        and count. Its id is its own sequence number 1, 2, 3, ... in output
+        order, not the first event's id (that one is the first of ids).
+        The input timeline is not modified.
         """
         grouped_timeline = HighLevelTimeline()
         current = None
@@ -175,6 +177,7 @@ class MergeHighLevelTimeline:
                 current.date_time_max = event.date_time_max
                 continue
             current = copy.copy(event)
+            current.id = len(grouped_timeline.events) + 1
             current.ids = [event.id]
             current.count = 1
             grouped_timeline.add_event(current)
