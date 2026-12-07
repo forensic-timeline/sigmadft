@@ -2444,22 +2444,24 @@ const ANOMALY_LEVELS = ["critical", "high", "medium", "low", "none"];
 // chosen: Set of levels; key: case + reconstruction it was taken from
 const hleLevels = { chosen: new Set(HLE_LEVELS.map(([l]) => l)), key: null };
 
-function eventLevel(p) {
-  const type = p.sigmadft_type;
-  if (!type || type === "-") return null;   // not detected yet
-  if (type === "unrecognized") return "unrecognized";
-  return ruleLevel(p) || "none";
-}
+// Events per level of the whole case, from the server (/api/levels): the browser may
+// hold only a sample (summary mode). Fetched once per case and detection run;
+// null while loading (the counts are left blank).
+const levelCountCache = { key: null, counts: null, loading: null };
 
 function levelCounts() {
-  const counts = Object.fromEntries(HLE_LEVELS.map(([l]) => [l, 0]));
-  if (!state.fullData) return null;
-  for (const n of state.fullData.nodes) {
-    if (!n.labels.includes("Event")) continue;
-    const l = eventLevel(n.props);
-    if (l) counts[l] += 1;
+  const info = caseState.info;
+  const key = `${state.db}|${info ? info.detected_at || "" : ""}`;
+  if (levelCountCache.key === key) return levelCountCache.counts;
+  if (levelCountCache.loading !== key) {
+    levelCountCache.loading = key;
+    api(`/api/levels?db=${encodeURIComponent(state.db)}`).then((r) => {
+      if (levelCountCache.loading !== key) return;
+      Object.assign(levelCountCache, { key, counts: r.counts, loading: null });
+      renderLevelPicks();
+    }).catch(() => { if (levelCountCache.loading === key) levelCountCache.loading = null; });
   }
-  return counts;
+  return null;
 }
 
 function buildLevelPicks() {

@@ -10,6 +10,7 @@ Only databases named 'sigmadft-*' are reachable (same rule as log2graph,
 shared through log2graph.config).
 """
 
+import json
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -26,6 +27,7 @@ from pydantic import BaseModel
 from graph2web.cases import CaseError, Cases, get_job
 from graph2web.sampling import sample_graph
 from log2graph import config
+from sigmadft.pipeline import HLE_LEVELS, event_level
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_CYPHER_ROWS = 5000
@@ -244,6 +246,29 @@ def set_connection(req: ConnectionRequest, request: Request) -> Dict[str, Any]:
     if old is not None:
         old.close()
     return {"ok": True, "databases": dbs}
+
+
+@app.get("/api/levels")
+def levels(db: str = Query(...)) -> Dict[str, Any]:
+    """Number of Event nodes per level of the whole case (pipeline.event_level, the
+    rule the event reconstruction filters on), independent of what the browser
+    loaded (summary mode). Events not detected yet are counted as "pending"."""
+    counts = {level: 0 for level in HLE_LEVELS}
+    pending = 0
+    with _session(db) as s:
+        for r in s.run("MATCH (e:Event) RETURN e.sigmadft_type AS type, "
+                       "e.sigmadft_type_candidate AS cand, count(*) AS n"):
+            if not r["type"] or r["type"] == "-":
+                pending += r["n"]
+                continue
+            cand = r["cand"]
+            if isinstance(cand, str):
+                try:
+                    cand = json.loads(cand)
+                except ValueError:
+                    cand = None
+            counts[event_level({"type": r["type"], "type_candidate": cand})] += r["n"]
+    return {"counts": counts, "pending": pending}
 
 
 @app.get("/api/stats")
