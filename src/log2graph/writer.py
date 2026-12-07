@@ -20,6 +20,10 @@ from log2graph.extractor import GraphRecord
 NODE_KEYS = {"Event": "event_id", "HighLevelEvent": "hle_id", **ENTITY_KEYS}
 
 
+# (HLE, event) pairs per transaction when writing CONTAINS
+CONTAINS_BATCH_SIZE = 10000
+
+
 def _batches(rows: List[Any], size: int = BATCH_SIZE) -> Iterable[List[Any]]:
     for i in range(0, len(rows), size):
         yield rows[i:i + size]
@@ -218,10 +222,16 @@ class GraphWriter:
             "h.timestamp_min = CASE WHEN row.ts_min IS NULL THEN null ELSE datetime(row.ts_min) END, "
             "h.timestamp_max = CASE WHEN row.ts_max IS NULL THEN null ELSE datetime(row.ts_max) END",
             rows)
-        self._rows(
-            "UNWIND $rows AS row MATCH (h:HighLevelEvent {hle_id: row.props.hle_id}) "
-            "UNWIND row.props.ids AS id MATCH (e:Event {event_id: id}) MERGE (h)-[:CONTAINS]->(e)",
-            rows)
+        # One (HLE, event) pair per row, so a batch has a fixed size even when
+        # one HLE holds hundreds of thousands of events (a batch of whole HLEs
+        # can exceed Neo4j's transaction memory, e.g. ait-v2-wheeler)
+        contains_pairs = [{"h": row["props"]["hle_id"], "e": event_id}
+                          for row in rows for event_id in row["props"]["ids"]]
+        for batch in _batches(contains_pairs, CONTAINS_BATCH_SIZE):
+            self._run(
+                "UNWIND $rows AS r MATCH (h:HighLevelEvent {hle_id: r.h}) "
+                "MATCH (e:Event {event_id: r.e}) MERGE (h)-[:CONTAINS]->(e)",
+                rows=batch)
         pairs = [{"s": a["props"]["hle_id"], "e": b["props"]["hle_id"]} for a, b in zip(rows, rows[1:])]
         self._rows(
             "UNWIND $rows AS r MATCH (a:HighLevelEvent {hle_id: r.s}) "

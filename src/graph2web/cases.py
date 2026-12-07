@@ -190,6 +190,21 @@ class Cases:
         with self._driver().session(database="system") as s:
             return [r["name"] for r in s.run("SHOW DATABASES YIELD name RETURN DISTINCT name")]
 
+    def delete_case(self, db: str) -> Dict[str, Any]:
+        """Drop the case database (DROP DATABASE). Files are kept: the uploaded
+        CSV (dataset/uploads) and the SigmaDFT results (results/)."""
+        config.check_database_name(db)
+        with _jobs_lock:
+            running = active_job(db)
+            if running:
+                raise CaseError(f"'{db}' is busy with a job ({running.kind}); wait until it has finished.", 409)
+        if db not in self.all_databases():
+            raise CaseError(f"Case '{db}' does not exist.", 404)
+        with self._driver().session(database="system") as s:
+            s.run(f"DROP DATABASE `{db}` IF EXISTS WAIT 120 SECONDS").consume()
+        _timeline_cache.pop(db, None)
+        return {"db": db, "deleted": True}
+
     def case_info(self, db: str) -> Dict[str, Any]:
         config.check_database_name(db)
         writer = self.writer(db)

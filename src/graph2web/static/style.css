@@ -198,7 +198,7 @@ input[type="checkbox"] { accent-color: var(--ink); margin: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .case-list { border: 0; margin: 0 0 14px; padding: 0; max-height: 50vh; overflow-y: auto; }
 .case-list label {
-  display: grid; grid-template-columns: 14px 1fr; column-gap: 9px; row-gap: 1px; align-items: center;
+  display: grid; grid-template-columns: 14px 1fr auto; column-gap: 9px; row-gap: 1px; align-items: center;
   padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; background: var(--raised);
 }
 .case-list label + label { margin-top: 6px; }
@@ -243,6 +243,8 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 .filters .bar { grid-column: 3 / 5; height: 2px; background: var(--line); border-radius: 1px; }
 .filters .bar span { display: block; height: 100%; width: var(--w); background: var(--ink-faint); border-radius: 1px; }
 .filters li.off .name, .filters li.off .count { color: var(--ink-faint); text-decoration: line-through; }
+.filters li.not-loaded .name { text-decoration: none; }
+.filters li.not-loaded .count { text-decoration: none; font-style: italic; }
 .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .swatch.line { border-radius: 1px; height: 2px; background: var(--ink-faint); }
 .check { display: flex; align-items: center; gap: 7px; padding: 3px 4px; color: var(--ink-soft); cursor: pointer; }
@@ -685,3 +687,35 @@ pre, textarea, #cypher { font-variant-ligatures: none; font-feature-settings: "l
 .label-mode .opt-name { flex: 1 0 100%; }
 .label-mode .seg { display: flex; width: 100%; }
 .label-mode .seg button { flex: 1; }
+
+/* Summary mode (sampled load): K input rows in Filter view and Choose a case */
+.sample-row { display: flex; align-items: center; gap: 6px; padding: 3px 4px; color: var(--ink-soft); font-size: var(--fs-sm); }
+.sample-row input[type="number"] { width: 6em; }
+.sample-row button { margin-left: auto; padding: 2px 10px; }
+.sample-row input:invalid { border-color: var(--danger); }
+#sample-hint { margin-top: 2px; }
+.case-sample { margin: 10px 0 16px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.case-sample .hint { margin: 4px 0 0; }
+.case-sample .sample-row button { margin-left: 0; }
+
+/* Choose a case: delete (trash icon) + inline confirmation */
+.case-list .case-delete { grid-column: 3; grid-row: 1 / span 2; color: var(--ink-faint); }
+.case-list .case-delete:hover:not(:disabled) { color: var(--danger); }
+.case-confirm { margin: 4px 0 6px; padding: 8px 10px; border: 1px solid var(--danger); border-radius: 6px; background: var(--raised); font-size: var(--fs-sm); }
+.case-confirm p { margin: 0 0 8px; color: var(--ink); }
+.case-confirm p.error { color: var(--danger); }
+.case-confirm code { font-family: var(--mono); font-size: var(--fs-xs); }
+.case-confirm-row { display: flex; justify-content: flex-end; gap: 6px; }
+.case-list label + .case-confirm + label { margin-top: 6px; }
+button.danger { background: var(--danger); border-color: var(--danger); color: var(--canvas); }
+button.danger:hover:not(:disabled) { filter: brightness(1.08); }
+.case-sample .sample-row { padding: 0; font-size: var(--fs-md); color: var(--ink); }
+.case-sample .sample-k-label { margin-left: auto; color: var(--ink-soft); font-size: var(--fs-sm); }
+.case-sample .rec { margin-left: 4px; padding: 0 6px; border: 1px solid var(--ink); border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; }
+.case-sample .sample-row { flex-wrap: wrap; row-gap: 6px; }
+.case-sample .sample-row label { white-space: nowrap; }
+.case-sample .sample-row input[type="number"] { width: 5em; }
+.case-sample .sample-k { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ink-soft); font-size: var(--fs-sm); }
+#sample-section .sample-row { gap: 5px; padding: 3px 0 3px 4px; }
+#sample-section .sample-row label { white-space: nowrap; }
+#sample-section .sample-row input[type="number"] { width: 4.2em; min-width: 0; }

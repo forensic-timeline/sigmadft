@@ -52,7 +52,8 @@ let T = THEMES.light;   // current theme colors (set by applyTheme)
 
 // Primary label of a node = first of these it has (most specific first)
 const LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
-                     "User", "Page", "UserAgent", "Service", "LogFile", "Event"];
+                     "User", "Page", "UserAgent", "Service", "LogFile", "Event",
+                     "OmittedRequests", "OmittedEvents"];   // last two: summary mode only
 // Palette slot per label (fixed, never by rank)
 const LABEL_SLOT = {
   HTTPRequest: 0, AuthEvent: 1, SystemEvent: 2, IPAddress: 3,
@@ -91,6 +92,8 @@ const state = {
   layoutRun: 0,          // token: a newer layout request cancels an older one
   moveFrame: 0,          // animation frame of a layout transition
   hiddenLabels: new Set(),
+  notLoaded: new Set(["UserAgent", "Service", "LogFile"]),
+  sampleK: null,          // summary mode: K per group (null = whole case), see /api/graph?sample=   // labels left out when loading (see fetchGraph)
   hiddenTypes: new Set(),
   keywords: [],          // keyword filters from the search box (AND, case-insensitive)
   keywordHidden: new Set(), // node ids hidden by the keyword filters
@@ -257,8 +260,16 @@ function shorten(text, n = 40) {
 }
 
 // Full, untruncated name (inspector title)
+// Summary mode stand-ins for the events left out of a group / high-level event
+function omittedCaption(label, p) {
+  const n = Number(p.omitted || 0).toLocaleString();
+  return label === "OmittedRequests" ? `… ${n} more requests (${p.ip ?? "no IP"}, ${p.type ?? "-"})`
+    : `… ${n} more events of HLE ${p.hle_id}`;
+}
+
 function fullCaption(labels, p) {
   const label = primaryLabel(labels);
+  if (label === "OmittedRequests" || label === "OmittedEvents") return omittedCaption(label, p);
   if (label === "HighLevelEvent") return `HLE ${p.hle_id}: ${p.type ?? ""}`;
   if ("event_id" in p) return `LLE ${p.event_id}: ${p.sigmadft_type || p.pattern || p.log_type || ""}`;
   return p.ip ?? p.username ?? p.path ?? p.value ?? p.name ?? caption(labels, p);
@@ -267,6 +278,8 @@ function fullCaption(labels, p) {
 function caption(labels, p) {
   const label = primaryLabel(labels);
   switch (label) {
+    case "OmittedRequests":
+    case "OmittedEvents": return shorten(omittedCaption(label, p), 50);
     case "HighLevelEvent": return `HLE ${p.hle_id}: ${p.type ?? ""}`;
     case "IPAddress": return p.ip;
     case "User": return p.username;
@@ -1194,6 +1207,7 @@ function bindLayoutPicker() {
 // Sidebar filters / legend
 // ---------------------------------------------------------------------------
 function renderFilters() {
+  renderSampleSection();
   const g = state.graph;
   const labelCounts = new Map();
   g.forEachNode((_, a) => labelCounts.set(a.nodeLabel, (labelCounts.get(a.nodeLabel) || 0) + 1));
@@ -1206,10 +1220,14 @@ function renderFilters() {
 
   const maxLabel = Math.max(...labelCounts.values());
   const labels = [...labelCounts.keys()].sort((a, b) => LABEL_ORDER.indexOf(a) - LABEL_ORDER.indexOf(b));
+  // labels left out of the load (full case view only): tick = reload with them
+  const notLoaded = state.view === "full" && state.fullData && state.fullData.not_loaded || {};
+  const skipped = Object.keys(notLoaded).filter((l) => !labelCounts.has(l))
+    .sort((a, b) => LABEL_ORDER.indexOf(a) - LABEL_ORDER.indexOf(b));
   $("label-filters").replaceChildren(...labels.map((label) => {
     const swatch = state.colorMode === "label" ? labelColor(label) : "transparent";
     return filterItem(label, labelCounts.get(label), swatch, state.hiddenLabels, maxLabel);
-  }));
+  }), ...skipped.map((label) => notLoadedItem(label, notLoaded[label])));
   const hint = $("node-hint");
   hint.textContent = `A ring marks events detected by SigmaDFT (${detected}); faded events were not detected.`
     + (state.colorMode === "community" ? " Colors show communities (legend on the graph, right)."
@@ -1219,6 +1237,26 @@ function renderFilters() {
   const types = [...typeCounts.keys()].sort((a, b) => typeCounts.get(b) - typeCounts.get(a));
   const maxType = Math.max(...typeCounts.values());
   $("type-filters").replaceChildren(...types.map((t) => filterItem(t, typeCounts.get(t), null, state.hiddenTypes, maxType)));
+}
+
+function notLoadedItem(name, info) {
+  const li = el("li", "off not-loaded");
+  const label = document.createElement("label");
+  label.title = `${info.nodes.toLocaleString()} ${name} nodes and ${info.relationships.toLocaleString()} `
+    + "relationships were not loaded with the case. Tick to load them (reloads the case).";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.addEventListener("change", () => {
+    if (!box.checked) return;
+    box.disabled = true;
+    state.notLoaded.delete(name);
+    loadGraph(state.db);
+  });
+  const sw = el("span", "swatch");
+  sw.style.background = state.colorMode === "label" ? labelColor(name) : "transparent";
+  label.append(box, sw, el("span", "name", name), el("span", "count", "not loaded"));
+  li.append(label);
+  return li;
 }
 
 function filterItem(name, count, color, hiddenSet, max) {
@@ -2024,6 +2062,69 @@ function showCasePickerMessage(text, { busy = false, error = false } = {}) {
   if (!list.contains(document.activeElement)) $("btn-case-cancel").focus();
 }
 
+// Choose a case: node count per case (from /api/stats), for the summary mode offer
+const caseNodes = new Map();
+
+// Summary mode is offered for every case; recommended (and ticked by default,
+// until the user changes it) when the picked case has more than SUMMARY_NODES nodes
+let caseSampleTouched = false;
+
+function renderCaseSample() {
+  const picked = $("case-list").querySelector("input:checked");
+  $("case-sample").hidden = !picked;
+  if (!picked) return;
+  const nodes = caseNodes.get(picked.value);
+  const big = nodes !== undefined && nodes > SUMMARY_NODES;
+  const rec = $("case-sample-rec");
+  rec.hidden = !big;
+  rec.title = big ? `${nodes.toLocaleString()} nodes: loading all of them may run the browser out of memory` : "";
+  if (!caseSampleTouched) $("case-sample-on").checked = big;
+  $("case-sample-k").disabled = !$("case-sample-on").checked;
+}
+
+const TRASH_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.7 6.5v4.5M9.3 6.5v4.5"/></svg>';
+
+// Delete a case (Choose a case > trash icon): confirm in the row, then DROP DATABASE on
+// the server. Files on disk (uploaded CSV, results/) are kept.
+function askDeleteCase(label, db) {
+  const list = $("case-list");
+  list.querySelectorAll(".case-confirm").forEach((x) => x.remove());
+  const box = el("div", "case-confirm");
+  box.setAttribute("role", "alert");
+  const msg = el("p", "", "");
+  msg.append("Delete database ", el("code", "", db), " permanently? Its graph, detection and high-level events "
+    + "are removed and cannot be restored. Files on disk (dataset/, results/) are kept.");
+  const yes = el("button", "danger", "Delete case");
+  yes.type = "button";
+  const no = el("button", "", "Cancel");
+  no.type = "button";
+  const row = el("div", "case-confirm-row");
+  row.append(no, yes);
+  box.append(msg, row);
+  label.after(box);
+  no.addEventListener("click", () => { box.remove(); label.querySelector(".case-delete").focus(); });
+  yes.addEventListener("click", async () => {
+    yes.disabled = no.disabled = true;
+    yes.textContent = "Deleting…";
+    try {
+      await api(`/api/cases/${encodeURIComponent(db)}`, { method: "DELETE" });
+    } catch (err) {
+      msg.textContent = `Could not delete ${db}: ${err.message}`;
+      msg.classList.add("error");
+      yes.textContent = "Delete case";
+      yes.disabled = no.disabled = false;
+      return;
+    }
+    caseNodes.delete(db);
+    if (localStorage.getItem("graph2web.db") === db) localStorage.removeItem("graph2web.db");
+    if (db === state.db) { location.reload(); return; }   // the open case is gone: start over (the picker opens)
+    setStatus(`Case ${db} deleted.`);
+    loadDatabases();
+  });
+  no.focus();
+}
+
 function openCasePicker(dbs) {
   const saved = localStorage.getItem("graph2web.db");
   const chosen = dbs.includes(state.db) ? state.db : dbs.includes(saved) ? saved : dbs[0];
@@ -2040,16 +2141,30 @@ function openCasePicker(dbs) {
     const label = el("label");
     const radio = Object.assign(document.createElement("input"), { type: "radio", name: "case", value: db, checked: db === chosen });
     const sub = el("span", "case-sub", db === saved ? "Last opened · counting…" : "Counting…");
-    label.append(radio, el("span", "case-name", db), sub);
+    const trash = el("button", "icon-btn case-delete");
+    trash.type = "button";
+    trash.title = `Delete case ${db}`;
+    trash.setAttribute("aria-label", `Delete case ${db}`);
+    trash.innerHTML = TRASH_ICON;
+    trash.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); askDeleteCase(label, db); });
+    label.append(radio, el("span", "case-name", db), trash, sub);
     // Size of each case, so a large one is not opened by surprise
     api(`/api/stats?db=${encodeURIComponent(db)}`).then((s) => {
       const n = (k) => (s.labels[k] || 0).toLocaleString();
-      sub.textContent = `${db === saved ? "Last opened · " : ""}${n("Event")} events, ${n("HighLevelEvent")} high-level events`;
+      caseNodes.set(db, s.nodes || 0);
+      sub.textContent = `${db === saved ? "Last opened · " : ""}${n("Event")} events, ${n("HighLevelEvent")} high-level events`
+        + (s.nodes ? `, ${s.nodes.toLocaleString()} nodes` : "");
+      renderCaseSample();
     }).catch(() => { sub.textContent = db === saved ? "Last opened" : ""; });
+    radio.addEventListener("change", renderCaseSample);
     radio.addEventListener("dblclick", () => $("case-form").requestSubmit());
     label.addEventListener("dblclick", () => $("case-form").requestSubmit());
     return label;
   }));
+  const savedK = Number(localStorage.getItem("graph2web.sampleK"));
+  $("case-sample-k").value = state.sampleK || (Number.isInteger(savedK) && savedK >= 1 ? savedK : DEFAULT_SAMPLE_K);
+  caseSampleTouched = false;
+  renderCaseSample();
   showCaseDialog();
   const checked = list.querySelector("input:checked");
   if (checked) checked.focus();
@@ -2061,10 +2176,16 @@ function bindCasePicker() {
     e.preventDefault();
     const picked = $("case-list").querySelector("input:checked");
     if (!picked) return;
+    let k = null;
+    if (!$("case-sample").hidden && $("case-sample-on").checked) {
+      k = readK($("case-sample-k"));
+      if (!k) { $("case-sample-k").focus(); return; }
+    }
     dialog.close();
-    loadGraph(picked.value);
+    openCase(picked.value, k);
   });
   $("btn-case-cancel").addEventListener("click", () => dialog.close());
+  $("case-sample-on").addEventListener("change", () => { caseSampleTouched = true; renderCaseSample(); });
   $("btn-case-new").addEventListener("click", () => { dialog.close(); openNewCase(); });
   dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
   dialog.addEventListener("close", () => {
@@ -2165,6 +2286,11 @@ function bindDbSettings() {
 // Load a case (default: the open one again, as Reload does)
 async function loadGraph(db = state.db) {
   if (!db) return;
+  if (db !== state.db && state.loadOptionsFor !== db) {   // another case: default again
+    state.notLoaded = new Set(DEFAULT_NOT_LOADED);
+    state.sampleK = null;
+  }
+  state.loadOptionsFor = null;
   state.db = db;
   renderCaseButton();
   localStorage.setItem("graph2web.db", state.db);
@@ -2186,7 +2312,11 @@ async function loadGraph(db = state.db) {
     if (abort.signal.aborted) return;
     state.fullData = data;
     // Size of the whole case graph, shown in the Analysis case facts
-    state.graphSize = { db: state.db, nodes: data.nodes.length, edges: data.edges.length };
+    const skipped = Object.values(data.not_loaded || {});
+    state.graphSize = { db: state.db, nodes: data.nodes.length, edges: data.edges.length,
+      skippedNodes: skipped.reduce((n, x) => n + x.nodes, 0),
+      // a relationship between two left-out labels would be counted twice (none in log2graph graphs)
+      skippedEdges: skipped.reduce((n, x) => n + x.relationships, 0) };
     renderCase();
     // A (re)loaded database starts without a time filter
     state.time.range = null;
@@ -2205,8 +2335,71 @@ async function loadGraph(db = state.db) {
 }
 
 // GET /api/graph with download progress (the response carries Content-Length)
+// Node labels not loaded with the case (small context entities linked to
+// almost every event: leaving them out drops ~2 relationships per log line).
+// They are listed in Filter view > Nodes as "not loaded"; ticking one reloads
+// the case with it. Back to this default when another case is opened.
+const DEFAULT_NOT_LOADED = ["UserAgent", "Service", "LogFile"];
+// Summary mode (sampled load) is offered in Choose a case above this many nodes
+const SUMMARY_NODES = 20000;
+const DEFAULT_SAMPLE_K = 16;
+
+function readK(input) {
+  const k = Number(input.value);
+  return Number.isInteger(k) && k >= 1 && k <= 100000 ? k : null;
+}
+
+// Open a case with explicit load options (Choose a case): summary mode K or null.
+// Summary mode starts without the high-level events (tick them in Filter view > Nodes).
+function openCase(db, sampleK) {
+  state.sampleK = sampleK || null;
+  state.notLoaded = new Set([...DEFAULT_NOT_LOADED, ...(state.sampleK ? ["HighLevelEvent"] : [])]);
+  state.loadOptionsFor = db;
+  if (state.sampleK) localStorage.setItem("graph2web.sampleK", String(state.sampleK));
+  loadGraph(db);
+}
+
+// Filter view > Summary mode: Apply = reload the case with the new setting
+function applySampleSetting() {
+  if (!state.db) return;
+  const on = $("opt-sample").checked;
+  const k = readK($("sample-k"));
+  if (on && !k) { $("sample-k").focus(); setStatus("N node must be a whole number from 1 to 100,000", true); return; }
+  const wasOn = Boolean(state.sampleK);
+  state.sampleK = on ? k : null;
+  if (on && !wasOn) state.notLoaded.add("HighLevelEvent");        // as when opened in summary mode
+  if (!on && wasOn) state.notLoaded.delete("HighLevelEvent");
+  if (on) localStorage.setItem("graph2web.sampleK", String(k));
+  loadGraph(state.db);
+}
+
+function renderSampleSection() {
+  const s = state.fullData && state.fullData.sample;
+  $("opt-sample").checked = Boolean(state.sampleK);
+  if (state.sampleK) $("sample-k").value = state.sampleK;
+  $("sample-k").disabled = !$("opt-sample").checked;
+  $("btn-sample-apply").disabled = !state.db;
+  $("sample-hint").textContent = !state.db ? "" : !s ? "Off: every event of the case is loaded."
+    : `${s.events_loaded.toLocaleString()} of ${s.events_total.toLocaleString()} events loaded. HTTP requests: `
+      + `${s.http_loaded.toLocaleString()} of ${s.http_total.toLocaleString()} (max ${s.k} per IP and type, `
+      + `${s.groups_cut} of ${s.groups} groups cut; the rest as "… more requests" nodes). `
+      + (s.hle_loaded ? `High-level events: at most ${s.k} member events each. ` : "")
+      + "Analyses in the browser use this sample.";
+}
+
+function bindSampleSection() {
+  $("opt-sample").addEventListener("change", () => { $("sample-k").disabled = !$("opt-sample").checked; });
+  $("btn-sample-apply").addEventListener("click", applySampleSetting);
+  $("sample-k").addEventListener("keydown", (e) => { if (e.key === "Enter") applySampleSetting(); });
+  const saved = Number(localStorage.getItem("graph2web.sampleK"));
+  $("sample-k").value = Number.isInteger(saved) && saved >= 1 ? saved : DEFAULT_SAMPLE_K;
+}
+
 async function fetchGraph(db, signal) {
-  const res = await fetch(`/api/graph?db=${encodeURIComponent(db)}`, { signal });
+  const exclude = [...state.notLoaded].join(",");
+  const res = await fetch(`/api/graph?db=${encodeURIComponent(db)}`
+    + (exclude ? `&exclude=${encodeURIComponent(exclude)}` : "")
+    + (state.sampleK ? `&sample=${state.sampleK}` : ""), { signal });
   if (!res.ok) {
     let detail = res.statusText;
     try { detail = (await res.json()).detail || detail; } catch (_) { /* not JSON */ }
@@ -2404,8 +2597,13 @@ function renderCase() {
     const size = state.graphSize && state.graphSize.db === state.db ? state.graphSize : null;
     const rows = [["File", file, info.source_csv], ["Log lines", Number(info.rows).toLocaleString()],
       ["Decode", info.decode ? "yes" : "no"], ["Imported", shortTime(info.imported_at)],
-      ["Nodes", size ? size.nodes.toLocaleString() : "…", "Nodes in the whole case graph (without the :Case node)"],
-      ["Relationships", size ? size.edges.toLocaleString() : "…", "Relationships in the whole case graph"]];
+      ["Nodes", size ? size.nodes.toLocaleString() + (size.skippedNodes ? ` (+${size.skippedNodes.toLocaleString()} not loaded)` : "") : "…",
+        "Nodes in the case graph (without the :Case node); not loaded = labels left out of the load (Filter view > Nodes)"],
+      ["Relationships", size ? size.edges.toLocaleString() + (size.skippedEdges ? ` (+${size.skippedEdges.toLocaleString()} not loaded)` : "") : "…",
+        "Relationships in the case graph; not loaded = relationships of the labels left out of the load"]];
+    const smp = state.fullData && state.fullData.sample && state.db === (size && size.db) ? state.fullData.sample : null;
+    if (smp) rows.push(["Loaded", `summary, N node = ${smp.k} per IP & type: ${smp.events_loaded.toLocaleString()} of ${smp.events_total.toLocaleString()} events`,
+      "Summary mode (Filter view > Summary mode): analyses in the browser use this sample"]);
     facts.replaceChildren(...rows.flatMap(([k, v, title]) => {
       const dd = el("dd", "", v);
       if (title) dd.title = title;
@@ -4479,6 +4677,7 @@ function init() {
   renderCase();
   bindAnalysis();
   buildLevelPicks();
+  bindSampleSection();
   // Footer: About dialog (Esc, Close or a click on the backdrop closes it)
   $("btn-about").addEventListener("click", () => $("about-dialog").showModal());
   $("btn-about-close").addEventListener("click", () => $("about-dialog").close());

@@ -10,6 +10,7 @@ Only databases named 'sigmadft-*' are reachable (same rule as log2graph,
 shared through log2graph.config).
 """
 
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -23,6 +24,7 @@ from neo4j.graph import Node, Path as GraphPath, Relationship
 from pydantic import BaseModel
 
 from graph2web.cases import CaseError, Cases, get_job
+from graph2web.sampling import sample_graph
 from log2graph import config
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -251,22 +253,55 @@ def stats(db: str = Query(...)) -> Dict[str, Any]:
             "MATCH (n) WHERE NOT n:Case UNWIND labels(n) AS l RETURN l, count(*) AS c ORDER BY c DESC")}
         types = {r["t"]: r["c"] for r in s.run(
             "MATCH ()-[r]->() RETURN type(r) AS t, count(*) AS c ORDER BY c DESC")}
-    return {"labels": labels, "relationships": types}
+        nodes = s.run("MATCH (n) WHERE NOT n:Case RETURN count(n) AS c").single()["c"]
+    return {"labels": labels, "relationships": types, "nodes": nodes}
+
+
+_LABEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 @app.get("/api/graph")
-def graph(db: str = Query(...)) -> Dict[str, Any]:
-    """Every node and relationship of the database (no display limit)."""
+def graph(db: str = Query(...), exclude: str = Query(""),
+          sample: int = Query(0, ge=0, le=100000)) -> Dict[str, Any]:
+    """Every node and relationship of the database (no display limit).
+
+    exclude: comma-separated node labels not to load (their nodes and every
+    relationship touching them are left out); not_loaded gives their counts.
+    sample: K > 0 = summary mode (graph2web/sampling.py): HTTP requests
+    limited to K per (IP, type), HLEs (unless excluded) to K member events.
+    """
+    ex = [label for label in (x.strip() for x in exclude.split(",")) if label]
+    bad = [label for label in ex if not _LABEL_RE.match(label)]
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Invalid label(s): {', '.join(bad)}")
+    keep = "NOT any(l IN labels({v}) WHERE l IN $ex)"
     with _session(db) as s:
+        if sample:
+            result = sample_graph(s, sample, ex, _value)
+            result["not_loaded"] = _not_loaded(s, ex)
+            return result
         nodes = [{"id": r["id"], "labels": sorted(r["labels"]),
                   "props": {k: _value(v) for k, v in r["props"].items()}}
-                 for r in s.run("MATCH (n) WHERE NOT n:Case RETURN elementId(n) AS id, labels(n) AS labels, "
-                                "properties(n) AS props")]
+                 for r in s.run("MATCH (n) WHERE NOT n:Case AND " + keep.format(v="n") + " "
+                                "RETURN elementId(n) AS id, labels(n) AS labels, properties(n) AS props", ex=ex)]
         edges = [{"id": r["id"], "type": r["type"], "source": r["s"], "target": r["t"],
                   "props": {k: _value(v) for k, v in r["props"].items()}}
-                 for r in s.run("MATCH (a)-[r]->(b) RETURN elementId(r) AS id, type(r) AS type, "
-                                "elementId(a) AS s, elementId(b) AS t, properties(r) AS props")]
-    return {"nodes": nodes, "edges": edges}
+                 for r in s.run("MATCH (a)-[r]->(b) WHERE " + keep.format(v="a") + " AND " + keep.format(v="b") + " "
+                                "RETURN elementId(r) AS id, type(r) AS type, "
+                                "elementId(a) AS s, elementId(b) AS t, properties(r) AS props", ex=ex)]
+        not_loaded = _not_loaded(s, ex)
+    return {"nodes": nodes, "edges": edges, "not_loaded": not_loaded}
+
+
+def _not_loaded(s, ex: List[str]) -> Dict[str, Dict[str, int]]:
+    """Node and relationship counts of the labels left out of a load."""
+    out = {}
+    if ex:
+        for r in s.run("UNWIND $ex AS l MATCH (n) WHERE l IN labels(n) AND NOT n:Case "
+                       "RETURN l AS label, count(n) AS nodes, sum(COUNT { (n)--() }) AS rels", ex=ex):
+            if r["nodes"]:
+                out[r["label"]] = {"nodes": r["nodes"], "relationships": r["rels"]}
+    return out
 
 
 class CypherRequest(BaseModel):
@@ -330,6 +365,13 @@ async def create_case(request: Request, name: str = Query(...), decode: bool = Q
     except (DriverError, Neo4jError) as e:
         raise HTTPException(status_code=503, detail=f"Neo4j: {_error_text(e)}")
     return {"db": job.db, "job": job.to_dict()}
+
+
+@app.delete("/api/cases/{db}")
+def delete_case(db: str, request: Request) -> Dict[str, Any]:
+    """Delete a case: drops its sigmadft-* database (files on disk are kept)."""
+    _local_only(request)
+    return _case_call(cases.delete_case, db)
 
 
 class DetectRequest(BaseModel):

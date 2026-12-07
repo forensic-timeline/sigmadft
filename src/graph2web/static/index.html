@@ -120,6 +120,16 @@
       <section id="view-section">
         <h2><button type="button" class="section-toggle" aria-expanded="false" aria-controls="view-panel"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="2,3 14,3 9.5,8.5 9.5,13 6.5,11.5 6.5,8.5"/></svg>Filter view</button></h2>
         <div id="view-panel" hidden>
+          <div class="subsection" id="sample-section">
+            <h3>Summary mode</h3>
+            <label class="check" title="Load only a sample of the events (for a large case): HTTP requests limited to K per (IP, type)"><input id="opt-sample" type="checkbox"> Load a sample of the events</label>
+            <div class="sample-row">
+              <label for="sample-k">N node</label>
+              <input id="sample-k" type="number" min="1" max="100000" step="1" value="16" inputmode="numeric">
+              <button id="btn-sample-apply" type="button" title="Reload the case with this setting">Apply</button>
+            </div>
+            <p id="sample-hint" class="hint"></p>
+          </div>
           <div class="subsection">
             <h3>Nodes <span id="node-total" class="total"></span></h3>
             <ul id="label-filters" class="filters"></ul>
@@ -600,6 +610,14 @@
       <h2 id="case-dialog-title">Choose a case</h2>
       <p class="hint">Each case is one database made by log2graph. You can switch later from <strong>Case</strong> in the top bar.</p>
       <fieldset id="case-list" class="case-list"><legend class="sr-only">Cases</legend></fieldset>
+      <div id="case-sample" class="case-sample" hidden>
+        <div class="sample-row">
+          <label class="check"><input id="case-sample-on" type="checkbox"> Summary mode <span id="case-sample-rec" class="rec" hidden>Recommended</span></label>
+          <span class="sample-k"><label for="case-sample-k">N node</label>
+          <input id="case-sample-k" type="number" min="1" max="100000" step="1" value="16" inputmode="numeric" aria-describedby="case-sample-hint"></span>
+        </div>
+        <p id="case-sample-hint" class="hint">HTTP requests kept per IP and type: the first and last by time. High-level events load on request.</p>
+      </div>
       <div class="dialog-actions">
         <button id="btn-case-new" type="button">New case…</button>
         <span class="spacer"></span>
