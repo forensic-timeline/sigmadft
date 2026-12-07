@@ -33,6 +33,9 @@ class DetectionDefinition:
     # Optional compiled matcher (set by non-atlas adapters, e.g. SigmaAdapter).
     # When present it replaces keyword matching: matcher(event_text) -> bool.
     matcher: Optional[Callable[[str], bool]] = field(default=None, repr=False, compare=False)
+    # Optional event filter (set by SigmaAdapter from logsource): only the
+    # low-level events for which event_filter(event) is True are matched.
+    event_filter: Optional[Callable[[Any], bool]] = field(default=None, repr=False, compare=False)
 
     # Keyword groups (keywords_group_1, ...) combined by `condition`; empty for
     # rules with a single `keywords` entry

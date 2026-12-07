@@ -323,6 +323,19 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 .step-status { margin: 3px 0 0; color: var(--ink-faint); font-size: var(--fs-xs); }
 .step.done .step-status { color: var(--ink-soft); }
 .step-row { display: flex; gap: 6px; margin-top: 6px; }
+/* Event reconstruction: event levels included in the high-level events */
+.level-picks { margin: 8px 0 0; padding: 0; border: 0; min-width: 0; }
+.level-picks legend { padding: 0; margin-bottom: 2px; font-size: var(--fs-sm); color: var(--ink-soft); }
+.level-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; }
+.level-list .check { padding: 2px 2px; font-size: var(--fs-sm); }
+.level-list .check .n { margin-left: auto; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.level-list .check.empty { color: var(--ink-faint); }
+.level-list input:disabled + .name { opacity: .6; }
+.level-presets { display: flex; gap: 10px; margin-top: 2px; }
+.link-btn { padding: 0; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: var(--fs-xs);
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.link-btn:hover:not(:disabled) { color: var(--ink); }
+.link-btn:disabled { color: var(--ink-faint); text-decoration: none; cursor: default; }
 .step-row select { flex: 1; min-width: 0; }
 .step-row button { padding: 3px 10px; font-size: var(--fs-sm); }
 /* Attack path: start / end rows, then options */

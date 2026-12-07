@@ -13,13 +13,13 @@ of case can be analysed and exported from the web.
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 STAGES = ("imported", "detected", "reconstructed")
 
 # Properties of the later stages, cleared when an earlier stage is run again
 DETECTION_KEYS = ("rule_source", "detected_at", "detected_events", "detection_output")
-RECONSTRUCTION_KEYS = ("reconstructed_at", "hle_count", "grouped_output")
+RECONSTRUCTION_KEYS = ("reconstructed_at", "hle_count", "grouped_output", "hle_levels", "hle_events")
 
 
 def now() -> str:
@@ -41,9 +41,15 @@ def detection_props(rule_source: Optional[str], events: int, output_json: Option
     return props
 
 
-def reconstruction_props(hle_count: int, grouped_json: Optional[str]) -> Dict[str, Any]:
+def reconstruction_props(hle_count: int, grouped_json: Optional[str],
+                         levels: Optional[List[str]] = None,
+                         events: Optional[int] = None) -> Dict[str, Any]:
+    """levels: event levels included in the high-level events (None = all);
+    events: number of events in them (None = not known)."""
     return {"stage": "reconstructed", "reconstructed_at": now(), "hle_count": hle_count,
-            "grouped_output": str(Path(grouped_json).resolve()) if grouped_json else None}
+            "grouped_output": str(Path(grouped_json).resolve()) if grouped_json else None,
+            "hle_levels": list(levels) if levels is not None else None,
+            "hle_events": events}
 
 
 def rule_source_from_name(path: str) -> Optional[str]:

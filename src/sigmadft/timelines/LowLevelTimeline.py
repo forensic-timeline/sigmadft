@@ -11,6 +11,16 @@ from sigmadft.utils.log_decoder import decode_payload
 
 num_supporting_events = 5
 
+class EventText(str):
+    """The per-row match text, carrying its LowLevelEvent so that an adapter
+    matcher can use structured fields of the line (e.g. Sigma web fields)."""
+
+    def __new__(cls, text: str, event: LowLevelEvent):
+        obj = super().__new__(cls, text)
+        obj.event = event
+        return obj
+
+
 class LowLevelTimeline:
     def __init__(self):
         """Initializes the LowLevelTimeline object"""
@@ -83,13 +93,17 @@ class LowLevelTimeline:
         require_all = "all" in rule.detection.modifiers
 
         matcher = rule.detection.matcher
+        event_filter = rule.detection.event_filter
 
         for event in self.events[start_id:end_id]:
+            # Logsource gating (Sigma rules): skip lines of another log type
+            if event_filter is not None and not event_filter(event):
+                continue
             event_text = f"{event.type} {event.evidence} {event.plugin}"
 
             # Adapter-compiled matcher (e.g. Sigma rules) replaces keyword matching
             if matcher is not None:
-                if matcher(event_text):
+                if matcher(EventText(event_text, event)):
                     matching_events.append(event)
                 continue
 

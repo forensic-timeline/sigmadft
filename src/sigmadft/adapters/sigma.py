@@ -18,6 +18,20 @@ is searched anywhere in the row text. Consequences:
   - `field: ''` and `field: null` cannot be evaluated and never match.
   - `?` and `*` in plain values are Sigma wildcards (escape with `\\`).
 String matching follows Sigma semantics (case-insensitive unless `|cased`).
+
+Field mapping for web log lines (web_fields): on a Plaso Apache access line
+the common web fields (c-useragent / cs-user-agent, c-uri, cs-uri-query,
+cs-uri-stem, c-uri-extension, cs-method, sc-status, c-ip, cs-referer) are
+matched against their own part of the message only (exact = the whole
+value). Other fields, and other lines, keep the loose matching above.
+
+Logsource gating (logsource_filter): a rule whose logsource is a web log
+(category proxy / webserver) is matched only against web log lines, and one
+whose logsource is sshd / syslog / auth / cron only against syslog-type lines
+(Plaso parser, file path as fallback except for filestat rows), and one whose
+logsource is host telemetry (process_creation, file_event,
+network_connection, auditd) against every line except web log lines. Any
+other logsource is matched against every line.
 """
 
 import ipaddress
@@ -126,6 +140,132 @@ def _cidr_matcher(value: SigmaCIDRExpression) -> Matcher:
     return match
 
 
+# ----------------------------------------------------------------------
+# Field mapping for web log lines (Plaso text/apache_access message:
+# "http_request: METHOD URI PROTOCOL from: IP code: STATUS [referer: R]
+# user_agent: UA"). A rule field listed here is matched against that part of
+# the line only (exact = whole value, startswith / endswith = start / end of
+# the value, contains = anywhere in it). Other fields, and lines that are not
+# web log lines (or whose message does not parse), keep the loose matching.
+
+_WEB_FIELDS = {
+    "user_agent": ("c-useragent", "cs-user-agent", "cs(user-agent)", "useragent", "user-agent",
+                   "user_agent", "http_user_agent"),
+    "uri": ("c-uri", "cs-uri", "uri", "url", "request", "request_uri"),
+    "uri_stem": ("c-uri-stem", "cs-uri-stem", "uri_path"),
+    "uri_query": ("c-uri-query", "cs-uri-query", "uri_query"),
+    "uri_extension": ("c-uri-extension", "uri_extension"),
+    "method": ("cs-method", "c-method", "method", "http_method", "request_method"),
+    "status": ("sc-status", "status", "status_code", "response_code"),
+    "client_ip": ("c-ip", "src_ip", "client_ip", "clientip", "source_ip"),
+    "referer": ("cs-referer", "cs-referrer", "cs(referer)", "referer", "referrer", "http_referer"),
+}
+_WEB_FIELD_OF = {name: key for key, names in _WEB_FIELDS.items() for name in names}
+
+_APACHE_RE = re.compile(
+    r"^http_request:\s+(?P<method>\S+)\s+(?P<uri>\S+)(?:\s+(?P<protocol>HTTP/\S+))?"
+    r"\s+from:\s+(?P<client_ip>\S+)\s+code:\s+(?P<status>\S+)"
+    r"(?:\s+referer:\s+(?P<referer>.*?))?(?:\s+user_agent:\s*(?P<user_agent>.*?))?\s*$",
+    re.DOTALL)
+_WEB_FIELDS_CACHE = "_sigma_web_fields"
+
+
+def web_fields(event) -> Optional[dict]:
+    """Fields of a web log line (cached on the event), None if it is not one.
+
+    Parsed from the original message (raw_evidence). With -d the decoded
+    payload ("[DECODED: ...]" appended to evidence) comes from the request,
+    so it is added to the uri and uri_query fields.
+    """
+    if event is None:
+        return None
+    cached = event.__dict__.get(_WEB_FIELDS_CACHE, False)
+    if cached is not False:
+        return cached
+    fields = None
+    if is_web_event(event):
+        raw = getattr(event, "raw_evidence", None) or event.evidence or ""
+        match = _APACHE_RE.match(raw.strip())
+        if match:
+            fields = {k: v or "" for k, v in match.groupdict().items()}
+            stem, _, query = fields["uri"].partition("?")
+            name = stem.rsplit("/", 1)[-1]
+            fields["uri_stem"] = stem
+            fields["uri_query"] = query
+            fields["uri_extension"] = name.rsplit(".", 1)[-1] if "." in name else ""
+            evidence = event.evidence or ""
+            decoded = evidence[len(raw):].strip() if evidence.startswith(raw) else ""
+            if decoded:
+                fields["uri"] += " " + decoded
+                fields["uri_query"] += " " + decoded
+    event.__dict__[_WEB_FIELDS_CACHE] = fields
+    return fields
+
+
+def _field_string_matcher(value: SigmaString) -> Callable[[str], bool]:
+    """Match a Sigma string against ONE field value (anchored at both ends
+    unless the value starts / ends with `*`)."""
+    tokens = list(value.s)
+    if not tokens:
+        return lambda v: v == ""
+    parts = []
+    for part in tokens:
+        if part == SpecialChars.WILDCARD_MULTI:
+            parts.append(".*")
+        elif part == SpecialChars.WILDCARD_SINGLE:
+            parts.append(".")
+        elif isinstance(part, str):
+            parts.append(re.escape(part))
+        else:  # placeholder: unknown value
+            parts.append(".*")
+    flags = re.DOTALL if isinstance(value, SigmaCasedString) else re.DOTALL | re.IGNORECASE
+    regex = re.compile("".join(parts), flags)
+    return lambda v: regex.fullmatch(v) is not None
+
+
+def _field_value_matcher(value) -> Callable[[str], bool]:
+    if isinstance(value, SigmaString):
+        return _field_string_matcher(value)
+    if isinstance(value, SigmaRegularExpression):
+        return _regex_matcher(value)
+    if isinstance(value, SigmaNumber):
+        number = str(value.number)
+        return lambda v: v.strip() == number
+    if isinstance(value, SigmaCIDRExpression):
+        network = value.network
+
+        def in_network(v: str) -> bool:
+            try:
+                return ipaddress.ip_address(v.strip()) in network
+            except ValueError:
+                return False
+        return in_network
+    if isinstance(value, SigmaExpansion):
+        subs = [_field_value_matcher(v) for v in value.values]
+        return lambda v: any(m(v) for m in subs)
+    if isinstance(value, SigmaNull):
+        return lambda v: False
+    raise UnsupportedSigmaFeature(f"value type {type(value).__name__}")
+
+
+def _field_matcher(field: Optional[str], value) -> Matcher:
+    """Matcher of `field: value`: on a web log line a mapped field is matched
+    against its own value; otherwise the loose matcher on the whole text."""
+    loose = _value_matcher(value)
+    key = _WEB_FIELD_OF.get((field or "").lower())
+    if key is None:
+        return loose
+    exact = _field_value_matcher(value)
+
+    def match(text: str) -> bool:
+        fields = web_fields(getattr(text, "event", None))
+        if fields is None:
+            return loose(text)
+        return exact(fields[key])
+
+    return match
+
+
 def _value_matcher(value, keyword: bool = False) -> Matcher:
     if isinstance(value, SigmaString):  # includes SigmaCasedString
         return _string_matcher(value, keyword)
@@ -155,8 +295,8 @@ def _compile(node) -> Matcher:
         sub = _compile(node.args[0])
         return lambda text: not sub(text)
     if isinstance(node, ConditionFieldEqualsValueExpression):
-        # Field name is ignored: loose mapping.
-        return _value_matcher(node.value)
+        # Web log field mapping, otherwise the field name is ignored (loose)
+        return _field_matcher(node.field, node.value)
     if isinstance(node, ConditionValueExpression):  # keyword search
         return _value_matcher(node.value, keyword=True)
     raise UnsupportedSigmaFeature(f"condition node {type(node).__name__}")
@@ -198,16 +338,69 @@ _AUTH_PARSERS = ("text/syslog", "text/syslog_traditional", "systemd_journal")
 _AUTH_FILES = ("auth.log", "syslog")
 
 
-def select_generic_keys(low_level_event) -> List[KeyDefinition]:
-    """Pick the generic key profile for an event (web, auth/syslog, or none)."""
+def _parser_and_path(low_level_event):
     # plugin = "{source}-{source_long}-{parser}" (LowLevelTimeline)
     parser = (getattr(low_level_event, "plugin", "") or "").rsplit("-", 1)[-1]
     path = (getattr(low_level_event, "path", "") or "").lower()
+    return parser, path
+
+
+def select_generic_keys(low_level_event) -> List[KeyDefinition]:
+    """Pick the generic key profile for an event (web, auth/syslog, or none)."""
+    parser, path = _parser_and_path(low_level_event)
     if parser in _WEB_PARSERS or any(f in path for f in _WEB_FILES):
         return WEB_KEYS
     if parser in _AUTH_PARSERS or any(f in path for f in _AUTH_FILES):
         return AUTH_KEYS
     return []
+
+
+# ----------------------------------------------------------------------
+# Logsource gating: a rule whose logsource names a log type is matched only
+# against lines of that type (Plaso parser; the file path is a fallback for
+# other text parsers, never for file-system rows such as filestat, whose
+# message is a file's metadata, not a log line). Any other logsource
+# (process_creation, auditd, Windows, ...) is matched against every line.
+
+_WEB_CATEGORIES = ("proxy", "webserver")
+_SYSLOG_CATEGORIES = ("sshd",)
+_SYSLOG_SERVICES = ("sshd", "syslog", "auth", "cron")
+_NOT_A_LOG_LINE = ("filestat",)
+# Host telemetry (process / file / network events): never matched against web
+# log lines, where a value such as Image|endswith '/dirb' would only hit a
+# requested URI (e.g. "GET /dirb"); every other line is still matched.
+_HOST_CATEGORIES = ("process_creation", "file_event", "network_connection")
+_HOST_SERVICES = ("auditd",)
+
+
+def is_web_event(low_level_event) -> bool:
+    parser, path = _parser_and_path(low_level_event)
+    return parser in _WEB_PARSERS or (
+        parser not in _NOT_A_LOG_LINE and any(f in path for f in _WEB_FILES))
+
+
+def is_syslog_event(low_level_event) -> bool:
+    parser, path = _parser_and_path(low_level_event)
+    return parser in _AUTH_PARSERS or (
+        parser not in _NOT_A_LOG_LINE and any(f in path for f in _AUTH_FILES))
+
+
+def logsource_filter(sigma_rule: SigmaRule):
+    """Event filter for the rule's logsource (None = every line)."""
+    ls = sigma_rule.logsource
+    category = (ls.category or "").lower()
+    service = (ls.service or "").lower()
+    if category in _WEB_CATEGORIES:
+        return is_web_event
+    if category in _SYSLOG_CATEGORIES or service in _SYSLOG_SERVICES:
+        return is_syslog_event
+    if category in _HOST_CATEGORIES or service in _HOST_SERVICES:
+        return _not_web_event
+    return None
+
+
+def _not_web_event(low_level_event) -> bool:
+    return not is_web_event(low_level_event)
 
 
 def _category(sigma_rule: SigmaRule) -> str:
@@ -243,7 +436,8 @@ class SigmaAdapter(RuleAdapter):
             id=str(sigma_rule.id) if sigma_rule.id else "",
             description=(sigma_rule.description or "").strip(),
             category=_category(sigma_rule),
-            detection=DetectionDefinition(keywords=[], matcher=matcher),
+            detection=DetectionDefinition(keywords=[], matcher=matcher,
+                                          event_filter=logsource_filter(sigma_rule)),
             status=_status(sigma_rule),
             level=_level(sigma_rule),
             author=sigma_rule.author,

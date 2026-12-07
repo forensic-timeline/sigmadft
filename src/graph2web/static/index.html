@@ -226,6 +226,14 @@
                   <h3><button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-reconstruct-body"><span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="8,2 14,5 8,8 2,5"/><polyline points="2,8 8,11 14,8"/><polyline points="2,11 8,14 14,11"/></svg><span class="step-title">Event reconstruction</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3,8.5 6.5,12 13,4.5"/></svg></button></h3>
                   <div id="step-reconstruct-body" class="step-body" hidden>
                   <p id="reconstruct-status" class="step-status"></p>
+                  <fieldset id="hle-levels" class="level-picks">
+                    <legend>Include in high-level events</legend>
+                    <div id="hle-level-list" class="level-list"></div>
+                    <div class="level-presets">
+                      <button id="btn-levels-all" type="button" class="link-btn" title="Include every event">All</button>
+                      <button id="btn-levels-anomaly" type="button" class="link-btn" title="Include only anomalies: rule level low, medium, high or critical, or a rule without a level">Anomalies only</button>
+                    </div>
+                  </fieldset>
                   <div class="step-row">
                     <button id="btn-reconstruct" type="button" title="Group adjacent detected events of the same type into high-level events">Build high-level events</button>
                     <button id="btn-hle-chain" type="button" class="icon-btn" aria-label="Show the high-level event chain"

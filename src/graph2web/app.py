@@ -343,11 +343,18 @@ def detect(db: str, req: DetectRequest, request: Request) -> Dict[str, Any]:
     return {"job": _case_call(cases.start_detect, db, req.rule_source).to_dict()}
 
 
+class ReconstructRequest(BaseModel):
+    # event levels to include (critical, high, medium, low, informational,
+    # none, unrecognized); omitted = all
+    levels: Optional[List[str]] = None
+
+
 @app.post("/api/cases/{db}/reconstruct")
-def reconstruct(db: str, request: Request) -> Dict[str, Any]:
+def reconstruct(db: str, request: Request, req: Optional[ReconstructRequest] = None) -> Dict[str, Any]:
     """Event reconstruction: high-level events from the current detection."""
     _local_only(request)
-    return {"job": _case_call(cases.start_reconstruct, db).to_dict()}
+    levels = req.levels if req else None
+    return {"job": _case_call(cases.start_reconstruct, db, levels).to_dict()}
 
 
 @app.get("/api/jobs/{job_id}")

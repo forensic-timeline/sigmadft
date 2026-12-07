@@ -319,8 +319,16 @@ class Cases:
         return start_job(db, "detect", steps, work)
 
     # -- 3. event reconstruction ---------------------------------------------
-    def start_reconstruct(self, db: str) -> Job:
+    def start_reconstruct(self, db: str, levels: Optional[List[str]] = None) -> Job:
+        """levels: event levels to include (pipeline.HLE_LEVELS; None = all)."""
         config.check_database_name(db)
+        if levels is not None:
+            try:
+                levels = pipeline.check_levels(levels)
+            except ValueError as err:
+                raise CaseError(str(err))
+            if len(levels) == len(pipeline.HLE_LEVELS):
+                levels = None   # everything included = the plain reconstruction
         steps = ["Group events", "Write high-level events"]
 
         def work(job: Job) -> Dict[str, Any]:
@@ -332,8 +340,11 @@ class Cases:
                 job.set_step(0, "Grouping adjacent events with the same type…")
                 out = info.get("detection_output")
                 rows = pipeline.read_rows_json(out) if out else {}
-                grouped = pipeline.reconstruct(pipeline.timeline_from_rows(rows))
+                if levels is not None:
+                    job.write(f"Including levels: {', '.join(levels)}")
+                grouped = pipeline.reconstruct(pipeline.timeline_from_rows(rows), levels)
                 grouped_rows = pipeline.timeline_rows(grouped, grouped=True)
+                included = sum(row["count"] for row in grouped_rows.values())
                 grouped_json = None
                 if out:
                     grouped_json = pipeline.grouped_path(out)
@@ -344,12 +355,15 @@ class Cases:
                 job.set_step(1, f"Writing {len(grouped_rows):,} high-level events…")
                 writer.clear_hle()
                 stats = writer.import_hle(list(grouped_rows.values()))
-                writer.set_case(cases.reconstruction_props(len(grouped_rows), grouped_json))
+                writer.set_case(cases.reconstruction_props(len(grouped_rows), grouped_json,
+                                                           levels, included))
             finally:
                 writer.close()
             for key, value in stats.items():
                 job.write(f"  {key:<28} {value}")
-            return {"summary": f"Built {len(grouped_rows):,} high-level events from {len(rows):,} events",
+            source = (f"{included:,} of {len(rows):,} events" if included != len(rows)
+                      else f"{len(rows):,} events")
+            return {"summary": f"Built {len(grouped_rows):,} high-level events from {source}",
                     "hle": len(grouped_rows)}
 
         return start_job(db, "reconstruct", steps, work)

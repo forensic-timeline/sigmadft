@@ -538,7 +538,62 @@ class Utils:
             return "Scheduled Task"
         else:
             return "Other Session"
-        
+
+    @staticmethod
+    def extract_cron_session_user(low_level_event: LowLevelEvent) -> str:
+        """Extract the user of a cron PAM session (opened or closed)"""
+        evidence = low_level_event.evidence
+
+        # Pattern for: session opened/closed for user USERNAME[(uid=####)]
+        user_match = re.search(r'session (?:opened|closed) for user ([^\s(]+)', evidence)
+        if user_match:
+            return user_match.group(1)
+
+        return ""
+
+    @staticmethod
+    def extract_cron_session_action(low_level_event: LowLevelEvent) -> str:
+        """Extract whether the cron PAM session was opened or closed"""
+        evidence = low_level_event.evidence
+
+        action_match = re.search(r'session (opened|closed) for user', evidence)
+        if action_match:
+            return action_match.group(1)
+
+        return ""
+
+    @staticmethod
+    def extract_cron_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the cron process id from [CRON  pid: ####]"""
+        evidence = low_level_event.evidence
+
+        pid_match = re.search(r'CRON\s+pid:\s*(\d+)', evidence)
+        if pid_match:
+            return pid_match.group(1)
+
+        return ""
+
+    # Plaso cron syslog line: "Cron ran: COMMAND for user: USER pid: PID"
+    _CRON_RAN_RE = re.compile(r'Cron ran: (.*) for user: (\S+) pid: (\d+)', re.DOTALL)
+
+    @staticmethod
+    def extract_cron_ran_command(low_level_event: LowLevelEvent) -> str:
+        """Extract the command run by cron (Plaso "Cron ran:" line)"""
+        match = Utils._CRON_RAN_RE.search(low_level_event.evidence)
+        return match.group(1).strip() if match else ""
+
+    @staticmethod
+    def extract_cron_ran_user(low_level_event: LowLevelEvent) -> str:
+        """Extract the user the cron job ran as (Plaso "Cron ran:" line)"""
+        match = Utils._CRON_RAN_RE.search(low_level_event.evidence)
+        return match.group(2) if match else ""
+
+    @staticmethod
+    def extract_cron_ran_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the process id of the cron job (Plaso "Cron ran:" line)"""
+        match = Utils._CRON_RAN_RE.search(low_level_event.evidence)
+        return match.group(3) if match else ""
+
     @staticmethod
     def extract_webshell_command(low_level_event: LowLevelEvent) -> str:
         """Extract the command executed in web shell request"""

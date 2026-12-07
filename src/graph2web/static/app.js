@@ -2239,6 +2239,86 @@ const JOB_NAMES = { import: "Import", detect: "Anomaly detection", reconstruct: 
 const RULE_NAMES = { all: "all rules", atlas: "atlas rules", sigma: "Sigma rules" };
 const STAGE_NAMES = { imported: "graph only", detected: "detected", reconstructed: "reconstructed" };
 const caseState = { info: null, loaded: false, error: "", busy: false };
+
+// Event reconstruction: which event levels go into the high-level events
+// (pipeline.HLE_LEVELS). An event's level is the highest rule level in its
+// type_candidate (the rule its type comes from); "none" = only rules without a
+// level; "unrecognized" = matched by no rule. Excluded events are in no
+// high-level event and do not split one.
+const HLE_LEVELS = [["critical", "Critical"], ["high", "High"], ["medium", "Medium"], ["low", "Low"],
+  ["informational", "Informational"], ["none", "No level"], ["unrecognized", "Unrecognized"]];
+const ANOMALY_LEVELS = ["critical", "high", "medium", "low", "none"];
+// chosen: Set of levels; key: case + reconstruction it was taken from
+const hleLevels = { chosen: new Set(HLE_LEVELS.map(([l]) => l)), key: null };
+
+function eventLevel(p) {
+  const type = p.sigmadft_type;
+  if (!type || type === "-") return null;   // not detected yet
+  if (type === "unrecognized") return "unrecognized";
+  return ruleLevel(p) || "none";
+}
+
+function levelCounts() {
+  const counts = Object.fromEntries(HLE_LEVELS.map(([l]) => [l, 0]));
+  if (!state.fullData) return null;
+  for (const n of state.fullData.nodes) {
+    if (!n.labels.includes("Event")) continue;
+    const l = eventLevel(n.props);
+    if (l) counts[l] += 1;
+  }
+  return counts;
+}
+
+function buildLevelPicks() {
+  $("hle-level-list").replaceChildren(...HLE_LEVELS.map(([level, name]) => {
+    const label = el("label", "check");
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", value: level });
+    box.addEventListener("change", () => {
+      if (box.checked) hleLevels.chosen.add(level); else hleLevels.chosen.delete(level);
+      renderLevelPicks();
+    });
+    label.append(box, el("span", "name", name), el("span", "n", ""));
+    return label;
+  }));
+  const preset = (levels) => { hleLevels.chosen = new Set(levels); renderLevelPicks(); };
+  $("btn-levels-all").addEventListener("click", () => preset(HLE_LEVELS.map(([l]) => l)));
+  $("btn-levels-anomaly").addEventListener("click", () => preset(ANOMALY_LEVELS));
+}
+
+function renderLevelPicks() {
+  const info = caseState.info;
+  const detected = Boolean(info && (info.stage === "detected" || info.stage === "reconstructed"));
+  // start from the levels of the case's current reconstruction (all if none)
+  const key = `${state.db}|${info ? info.reconstructed_at || "" : ""}`;
+  if (info && key !== hleLevels.key) {
+    hleLevels.key = key;
+    const saved = info.stage === "reconstructed" && Array.isArray(info.hle_levels) ? info.hle_levels : null;
+    hleLevels.chosen = new Set(saved || HLE_LEVELS.map(([l]) => l));
+  }
+  const counts = detected ? levelCounts() : null;
+  const off = caseState.busy || !detected;
+  for (const label of $("hle-level-list").children) {
+    const box = label.querySelector("input"), n = counts ? counts[box.value] : null;
+    box.checked = hleLevels.chosen.has(box.value);
+    box.disabled = off;
+    label.classList.toggle("empty", n === 0);
+    label.querySelector(".n").textContent = n === null ? "" : n.toLocaleString();
+    label.title = n === null ? "" : `${n.toLocaleString()} events of this level`;
+  }
+  $("btn-levels-all").disabled = off;
+  $("btn-levels-anomaly").disabled = off;
+  const none = !hleLevels.chosen.size;
+  $("btn-reconstruct").disabled = off || !info || none;
+  $("btn-reconstruct").title = none ? "Choose at least one level to include"
+    : "Group adjacent events of the same type (of the included levels) into high-level events";
+}
+
+// "excluded: unrecognized, informational" for the status line ("" = all included)
+function excludedLevels(levels) {
+  if (!Array.isArray(levels)) return "";
+  const out = HLE_LEVELS.filter(([l]) => !levels.includes(l)).map(([, name]) => name.toLowerCase());
+  return out.length ? out.join(", ") : "";
+}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Same rule as graph2web/cases.py case_slug (file name and database name)
@@ -2346,6 +2426,7 @@ function renderCase() {
   $("btn-detect").textContent = detected ? "Run again" : "Run";
   $("btn-reconstruct").disabled = disabled || !detected;
   $("btn-reconstruct").textContent = reconstructed ? "Build again" : "Build high-level events";
+  renderLevelPicks();   // also sets btn-reconstruct.disabled (no level chosen)
   $("btn-anomaly-color").disabled = !info || !detected || !state.graph;
   if (state.colorMode === "anomaly" && info && !detected) setColorMode("label");   // nothing detected to color
   // chain needs high-level events in the loaded case graph
@@ -2355,8 +2436,11 @@ function renderCase() {
     ? `${Number(info.detected_events).toLocaleString()} events detected with ${RULE_NAMES[info.rule_source] || "unknown rules"}, `
       + `${shortTime(info.detected_at)}. Running again replaces this result and the high-level events.`
     : "Not run yet. Marks the log lines matched by SigmaDFT rules.";
+  const excluded = reconstructed ? excludedLevels(info.hle_levels) : "";
   $("reconstruct-status").textContent = !info ? "" : reconstructed
-    ? `${Number(info.hle_count).toLocaleString()} high-level events, ${shortTime(info.reconstructed_at)}.`
+    ? `${Number(info.hle_count).toLocaleString()} high-level events`
+      + (info.hle_events != null ? ` from ${Number(info.hle_events).toLocaleString()} events` : "")
+      + (excluded ? ` (excluded: ${excluded})` : "") + `, ${shortTime(info.reconstructed_at)}.`
     : detected ? "Not run yet. Groups adjacent detected events of the same type." : "Needs anomaly detection first.";
   renderTimelineExport();
   scheduleTimeline();   // tabs follow the stage (High-level events needs reconstruction)
@@ -2403,7 +2487,9 @@ async function runAnalysis(kind) {
   caseState.error = "";
   const db = state.db;
   try {
-    const body = kind === "detect" ? JSON.stringify({ rule_source: $("rule-source").value }) : "{}";
+    const body = kind === "detect" ? JSON.stringify({ rule_source: $("rule-source").value })
+      : kind === "reconstruct" ? JSON.stringify({ levels: HLE_LEVELS.map(([l]) => l).filter((l) => hleLevels.chosen.has(l)) })
+      : "{}";
     const res = await api(`/api/cases/${encodeURIComponent(db)}/${kind}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body,
     });
@@ -4392,6 +4478,7 @@ function init() {
   bindNewCase();
   renderCase();
   bindAnalysis();
+  buildLevelPicks();
   // Footer: About dialog (Esc, Close or a click on the backdrop closes it)
   $("btn-about").addEventListener("click", () => $("about-dialog").showModal());
   $("btn-about-close").addEventListener("click", () => $("about-dialog").close());
