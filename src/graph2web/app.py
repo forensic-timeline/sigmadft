@@ -64,6 +64,8 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # read only, served under /overview/ and opened as /overview/?case=<db>. It uses
 # this server's Neo4j driver, so a connection changed in Settings applies too.
 webdft_app.driver = lambda: driver()
+webdft_app.connection = lambda: dict(_conn)
+webdft_app.apply_connection = lambda conn, drv: _apply_connection(conn, drv)
 
 
 @app.get("/overview", include_in_schema=False)
@@ -249,17 +251,22 @@ def test_connection(req: ConnectionRequest, request: Request) -> Dict[str, Any]:
     return {"ok": True, "databases": dbs}
 
 
-@app.post("/api/connection")
-def set_connection(req: ConnectionRequest, request: Request) -> Dict[str, Any]:
-    """Apply new settings after a successful test; the old driver is closed."""
+def _apply_connection(conn: Dict[str, str], drv) -> None:
+    """Use drv (already tested) from now on; also for the mounted webdft app."""
     global _driver
-    _local_only(request)
-    conn = _candidate(req)
-    drv, dbs = _try_connection(conn)
     old, _driver = _driver, drv
     _conn.update(conn)
     if old is not None:
         old.close()
+
+
+@app.post("/api/connection")
+def set_connection(req: ConnectionRequest, request: Request) -> Dict[str, Any]:
+    """Apply new settings after a successful test; the old driver is closed."""
+    _local_only(request)
+    conn = _candidate(req)
+    drv, dbs = _try_connection(conn)
+    _apply_connection(conn, drv)
     return {"ok": True, "databases": dbs}
 
 
