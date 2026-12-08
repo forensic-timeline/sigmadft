@@ -598,9 +598,9 @@ def _build_row_index(path: str):
     return order, starts, ends
 
 
-def _rows_by_id(path: str, ids: List[int]) -> List[Dict[str, Any]]:
-    """Rows of an output JSON with the given ids, in output order, each with _order.
-    Falls back to reading the whole file if its layout is not the indented one."""
+def _row_index_of(path: str):
+    """(order, starts, ends) of an output JSON (cached per path + mtime/size), or
+    None if its layout is not the indented one."""
     try:
         stat = os.stat(path)
     except OSError:
@@ -612,7 +612,27 @@ def _rows_by_id(path: str, ids: List[int]) -> List[Dict[str, Any]]:
             built = _build_row_index(path)
             cached = (key, built)
             _row_index[path] = cached
-    built = cached[1]
+    return cached[1]
+
+
+def row_positions(path: str) -> Optional[Dict[int, int]]:
+    """Position (0-based) of each row id in an output JSON, None if unreadable."""
+    try:
+        built = _row_index_of(path)
+    except CaseError:
+        return None
+    if built is None:
+        try:
+            return {row.get("id"): i for i, row in enumerate(pipeline.read_rows_json(path).values())}
+        except (OSError, ValueError):
+            return None
+    return built[0]
+
+
+def _rows_by_id(path: str, ids: List[int]) -> List[Dict[str, Any]]:
+    """Rows of an output JSON with the given ids, in output order, each with _order.
+    Falls back to reading the whole file if its layout is not the indented one."""
+    built = _row_index_of(path)
     wanted = set(ids)
     if built is None:   # unexpected layout: read it all
         rows = [dict(row, _order=[i]) for i, row in enumerate(pipeline.read_rows_json(path).values())]
