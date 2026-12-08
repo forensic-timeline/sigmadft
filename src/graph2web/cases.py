@@ -207,6 +207,9 @@ class Cases:
             raise CaseError(f"Case '{db}' does not exist.", 404)
         with self._driver().session(database="system") as s:
             s.run(f"DROP DATABASE `{db}` IF EXISTS WAIT 120 SECONDS").consume()
+        # the webdft structure cache belongs to the database, not a result file
+        from webdft import structure
+        structure.remove_cache(RESULTS_DIR, db)
         return {"db": db, "deleted": True}
 
     def case_info(self, db: str) -> Dict[str, Any]:

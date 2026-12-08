@@ -17,17 +17,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from neo4j import READ_ACCESS, GraphDatabase
 from neo4j.exceptions import AuthError, DriverError, Neo4jError, ServiceUnavailable
 from neo4j.graph import Node, Path as GraphPath, Relationship
 from pydantic import BaseModel
 
-from graph2web.cases import CaseError, Cases, get_job
+from graph2web.cases import RESULTS_DIR, CaseError, Cases, get_job
 from graph2web.sampling import sample_graph
 from log2graph import config
 from sigmadft.pipeline import HLE_LEVELS, event_level
+from webdft import app as webdft_app
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_CYPHER_ROWS = 5000
@@ -58,6 +59,20 @@ async def lifespan(_app):
 app = FastAPI(title="SigmaDFT", docs_url="/api/docs", openapi_url="/api/openapi.json",
               lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+# "Full graph" (temporary, until webdft replaces graph2web): the webdft app,
+# read only, served under /overview/ and opened as /overview/?case=<db>. It uses
+# this server's Neo4j driver, so a connection changed in Settings applies too.
+webdft_app.driver = lambda: driver()
+
+
+@app.get("/overview", include_in_schema=False)
+def overview_redirect(request: Request):
+    query = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(f"/overview/{query}")
+
+
+app.mount("/overview", webdft_app.app, name="overview")
 
 
 @app.middleware("http")

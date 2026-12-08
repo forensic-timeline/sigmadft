@@ -2138,6 +2138,7 @@ async function loadDatabases({ pick = true } = {}) {
 // the case name in the top bar is clicked (the only way to switch cases)
 // ---------------------------------------------------------------------------
 function renderCaseButton() {
+  $("btn-full-graph").disabled = !state.db;
   $("case-current").textContent = state.db || "Choose a case…";
   $("btn-case").classList.toggle("empty", !state.db);
   $("btn-case").title = state.db ? `${state.db}: click to choose another case` : "Choose a case";
@@ -5003,3 +5004,9 @@ function init() {
 }
 
 init();
+
+// Full graph: the whole case on the GPU (webdft, mounted by the server at
+// /overview/), locked to the open case. Temporary until webdft replaces graph2web.
+$("btn-full-graph").addEventListener("click", () => {
+  if (state.db) window.open(`/overview/?case=${encodeURIComponent(state.db)}`, "_blank", "noopener");
+});

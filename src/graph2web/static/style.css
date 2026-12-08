@@ -285,10 +285,12 @@ button.primary:hover:not(:disabled) { opacity: 0.88; border-color: var(--ink); }
 @container graph-area (max-width: 820px) {
   #graph-area:has(#view-banner:not([hidden])) #analysis-float { top: 58px; max-height: calc(100% - 68px); }
 }
-#btn-analysis {
+#analysis-float .float-row { display: flex; gap: 6px; }
+#btn-analysis, #btn-full-graph {
   display: flex; align-items: center; gap: 7px; padding: 5px 10px; font-weight: 600;
   background: var(--panel); border-color: var(--line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
 }
+#btn-full-graph:disabled { color: var(--ink-faint); box-shadow: none; }
 #btn-analysis .total { font-weight: 400; }
 #btn-analysis[aria-expanded="true"] { border-color: var(--ink); }
 #btn-analysis[aria-expanded="true"] .caret { transform: rotate(90deg); }

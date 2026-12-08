@@ -208,8 +208,12 @@
           <button id="btn-rotate-reset" type="button" title="Back to 0°" disabled>Reset</button>
         </div>
         <section id="analysis-float">
+          <div class="float-row">
           <button id="btn-analysis" type="button" aria-expanded="false" aria-controls="analysis-panel"
                   title="Analysis steps for this case"><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.75"/><line x1="10.5" y1="10.5" x2="14" y2="14"/><line x1="7" y1="4.75" x2="7" y2="7.5"/><line x1="7" y1="9.4" x2="7" y2="9.45"/></svg>Analysis <span id="analysis-total" class="total"></span><span class="caret" aria-hidden="true"></span></button>
+          <button id="btn-full-graph" type="button" disabled
+                  title="Open the whole case graph (GPU overview) in a new tab"><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="4" r="1.5"/><circle cx="12.5" cy="3.5" r="1.5"/><circle cx="8" cy="8.5" r="1.5"/><circle cx="3.5" cy="13" r="1.5"/><circle cx="12.5" cy="12.5" r="1.5"/><path d="M4.7 5 6.9 7.4M11.3 4.6 9.1 7.4M6.9 9.6 4.7 12M9.1 9.6 11.3 11.5"/></svg>Full graph</button>
+          </div>
           <div id="analysis-panel" role="dialog" aria-label="Analysis" hidden>
             <p id="case-empty" class="hint">Open a case, or make one with New case… in Choose a case (click Case in the top bar).</p>
             <div id="case-body" hidden>
