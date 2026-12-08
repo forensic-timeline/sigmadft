@@ -722,3 +722,7 @@ button.danger:hover:not(:disabled) { filter: brightness(1.08); }
 #sample-section .sample-row { gap: 5px; padding: 3px 0 3px 4px; }
 #sample-section .sample-row label { white-space: nowrap; }
 #sample-section .sample-row input[type="number"] { width: 4.2em; min-width: 0; }
+
+/* New case: overwrite an existing case (shown when the name is taken) */
+.nc-overwrite { color: var(--danger) !important; }
+.nc-overwrite[hidden] { display: none !important; }

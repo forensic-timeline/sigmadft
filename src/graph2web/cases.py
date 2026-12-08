@@ -19,6 +19,7 @@ import io
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import traceback
@@ -40,6 +41,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATASET_DIR = PROJECT_ROOT / "dataset"
 RESULTS_DIR = PROJECT_ROOT / "results"
 UPLOAD_DIR = DATASET_DIR / "uploads"
+# A copy of every uploaded CSV (the file as the user sent it from their device);
+# the case itself reads the one in UPLOAD_DIR
+UPLOAD_COPY_DIR = RESULTS_DIR / "uploads"
 
 PLASO_COLUMNS = ["datetime", "timestamp_desc", "source", "source_long", "message",
                  "parser", "display_name", "tag"]
@@ -230,15 +234,18 @@ class Cases:
         return info
 
     # -- 1. upload + import -------------------------------------------------
-    async def upload(self, name: str, decode: bool, body) -> Job:
+    async def upload(self, name: str, decode: bool, body, overwrite: bool = False) -> Job:
         """Save the uploaded CSV (body: async iterator of bytes), create the
-        database and start the import job."""
+        database and start the import job. overwrite: an existing case of that
+        name is replaced (its database is dropped and made again)."""
         slug = case_slug(name)
         db = database_for(slug)
-        if db in self.all_databases():
-            raise CaseError(f"Case '{db}' already exists. Choose another name.", 409)
-        if active_job(db):
-            raise CaseError(f"'{db}' is already being imported.", 409)
+        exists = db in self.all_databases()
+        if exists and not overwrite:
+            raise CaseError(f"Case '{db}' already exists. Choose another name, or overwrite it.", 409)
+        running = active_job(db)
+        if running:
+            raise CaseError(f"'{db}' is busy with a job ({running.kind}); wait until it has finished.", 409)
 
         UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         target = UPLOAD_DIR / f"{slug}.csv"
@@ -256,14 +263,27 @@ class Cases:
         finally:
             if part.exists():
                 part.unlink()
-        return self.start_import(db, target, decode)
+        UPLOAD_COPY_DIR.mkdir(parents=True, exist_ok=True)
+        copy = UPLOAD_COPY_DIR / target.name
+        copy_part = copy.with_suffix(".csv.part")
+        shutil.copyfile(target, copy_part)
+        copy_part.replace(copy)
+        return self.start_import(db, target, decode, replace=exists)
 
-    def start_import(self, db: str, csv_path: Path, decode: bool) -> Job:
+    def start_import(self, db: str, csv_path: Path, decode: bool, replace: bool = False) -> Job:
+        """replace: drop the existing database first (overwrite); its graph and
+        analysis are gone, files in results/ stay."""
         steps = ["Create database", "Read log", "Write graph"]
 
         def work(job: Job) -> Dict[str, Any]:
-            job.set_step(0, f"Creating database {db}…")
             with self._driver().session(database="system") as s:
+                if replace:
+                    job.set_step(0, f"Replacing database {db}…")
+                    s.run(f"DROP DATABASE `{db}` IF EXISTS WAIT 120 SECONDS").consume()
+                    from webdft import structure   # its structure cache belongs to the old graph
+                    structure.remove_cache(RESULTS_DIR, db)
+                    job.write(f"Old database {db} dropped")
+                job.set_step(0, f"Creating database {db}…")
                 s.run(f"CREATE DATABASE `{db}` IF NOT EXISTS WAIT 120 SECONDS").consume()
             job.set_step(1, f"Reading {csv_path.name}…")
             extractor = Extractor(config.TEMPLATES_DIR, decode=decode)

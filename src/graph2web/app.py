@@ -400,13 +400,14 @@ def case_info(db: str = Query(...)) -> Dict[str, Any]:
 
 
 @app.post("/api/cases")
-async def create_case(request: Request, name: str = Query(...), decode: bool = Query(True)) -> Dict[str, Any]:
+async def create_case(request: Request, name: str = Query(...), decode: bool = Query(True),
+                      overwrite: bool = Query(False)) -> Dict[str, Any]:
     """New case from a Plaso CSV sent as the raw request body: the file is saved as
     dataset/uploads/<name>.csv, database sigmadft-<name> is created and the import
     job (timeline2graphdft) starts. Returns {db, job}."""
     _local_only(request)
     try:
-        job = await cases.upload(name, decode, request.stream())
+        job = await cases.upload(name, decode, request.stream(), overwrite)
     except CaseError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
     except (DriverError, Neo4jError) as e:

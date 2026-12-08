@@ -2864,18 +2864,19 @@ function ncResult(text, kind = "") {
 function ncTarget() {
   const slug = caseSlug($("nc-name").value);
   $("nc-target").replaceChildren(...(slug
-    ? ["Database ", el("strong", "", `${state.dbPrefix}${slug}`), ", file ", el("strong", "", `dataset/uploads/${slug}.csv`)]
+    ? ["Database ", el("strong", "", `${state.dbPrefix}${slug}`)]
     : []));
   return slug;
 }
 
 function ncBusy(busy) {
-  ["nc-file", "nc-name", "nc-decode", "btn-nc-submit"].forEach((id) => { $(id).disabled = busy; });
+  ["nc-file", "nc-name", "nc-decode", "nc-overwrite", "btn-nc-submit"].forEach((id) => { $(id).disabled = busy; });
 }
 
 function openNewCase() {
   if (caseState.busy) return;
   $("new-case-form").reset();
+  $("nc-overwrite-row").hidden = true;
   ["nc-file", "nc-name"].forEach((id) => $(id).removeAttribute("aria-invalid"));
   ncTarget();
   ncResult("");
@@ -2885,10 +2886,10 @@ function openNewCase() {
 }
 
 // The raw file is the request body (no multipart), so the upload shows real progress
-function uploadCase(file, name, decode) {
+function uploadCase(file, name, decode, overwrite = false) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/api/cases?name=${encodeURIComponent(name)}&decode=${decode}`);
+    xhr.open("POST", `/api/cases?name=${encodeURIComponent(name)}&decode=${decode}&overwrite=${overwrite}`);
     xhr.setRequestHeader("Content-Type", "text/csv");
     xhr.upload.onprogress = (e) => showLoader(0, `Uploading ${megabytes(e.loaded)}${e.lengthComputable ? ` of ${megabytes(e.total)}` : ""}`,
       e.lengthComputable ? e.loaded / e.total : null);
@@ -2896,7 +2897,7 @@ function uploadCase(file, name, decode) {
       let body = null;
       try { body = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-      else reject(new Error((body && body.detail) || xhr.statusText || `HTTP ${xhr.status}`));
+      else reject(Object.assign(new Error((body && body.detail) || xhr.statusText || `HTTP ${xhr.status}`), { status: xhr.status }));
     };
     xhr.onerror = () => reject(new Error("Upload failed: the server could not be reached."));
     xhr.send(file);
@@ -2926,13 +2927,15 @@ async function submitNewCase() {
   showLoader(0, "Uploading…", 0);
   let res;
   try {
-    res = await uploadCase(file, $("nc-name").value, $("nc-decode").checked);
+    res = await uploadCase(file, $("nc-name").value, $("nc-decode").checked,
+                           !$("nc-overwrite-row").hidden && $("nc-overwrite").checked);
   } catch (err) {
     caseState.busy = false;
     hideLoader();
     renderCase();
     ncBusy(false);
-    ncResult(err.message, "error");
+    if (err.status === 409 && /already exists/.test(err.message)) $("nc-overwrite-row").hidden = false;
+    ncResult(err.message.replace("or overwrite it.", "or tick Overwrite."), "error");
     return;
   }
   $("new-case-dialog").close();
@@ -2959,7 +2962,12 @@ function bindNewCase() {
     ncTarget();
     ncResult(file ? `${file.name}, ${megabytes(file.size)}` : "");
   });
-  $("nc-name").addEventListener("input", () => { $("nc-name").removeAttribute("aria-invalid"); ncTarget(); });
+  $("nc-name").addEventListener("input", () => {
+    $("nc-name").removeAttribute("aria-invalid");
+    $("nc-overwrite-row").hidden = true;      // shown again if the server says the new name is taken
+    $("nc-overwrite").checked = false;
+    ncTarget();
+  });
   $("new-case-form").addEventListener("submit", (e) => { e.preventDefault(); submitNewCase(); });
   $("btn-nc-cancel").addEventListener("click", () => $("new-case-dialog").close());
   $("new-case-dialog").addEventListener("click", (e) => { if (e.target === $("new-case-dialog")) $("new-case-dialog").close(); });
