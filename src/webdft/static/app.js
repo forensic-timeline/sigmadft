@@ -1,0 +1,1502 @@
+// webdft: SigmaDFT web app on cosmos.gl (GPU layout + drawing), stage 1 (read only).
+//
+// Data model: the whole case arrives as the compact binary structure
+// (/api/structure, webdft/structure.py): per node its main label and flags,
+// per relationship its two ends and type, all in typed arrays. Properties are
+// fetched only for nodes shown in detail (hover, inspector) via /api/nodes,
+// by node index, and cached.
+"use strict";
+
+// Same colors as THEMES / LABEL_SLOT in graph2web/static/app.js
+const THEMES = {
+  light: { palette: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
+           other: "#898781", edge: "#c3c2b7", canvas: "#fcfcfb", ink: "#0b0b0b" },
+  dark: { palette: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#0ca30c", "#9085e9", "#e66767"],
+          other: "#8a8984", edge: "#55554f", canvas: "#1a1a19", ink: "#f0efec" },
+};
+const LABEL_SLOT = { HTTPRequest: 0, AuthEvent: 1, SystemEvent: 2, IPAddress: 3,
+                     User: 4, Page: 5, HighLevelEvent: 6, UserAgent: 7 };
+const FLAG = { detected: 1, anomaly: 2, unrecognized: 4 };
+// Large case: layout starts without the sequence/containment relationships and
+// without drawing relationships (as "Actor network only" in graph2web)
+const LARGE_NODES = 100000;
+const NOT_ACTOR = new Set(["NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE"]);
+// cosmos.gl computes the link force per node in one GPU pass over its links:
+// a hub with ±430k relationships (ait-v2-wheeler: the dirb IP and its user
+// agent) keeps that pass busy past the Windows GPU timeout (TDR, ±2 s), the
+// GPU is reset and Chrome then blocks WebGL for the site. A hub keeps an
+// evenly spread LINK_CAP of its relationships in the layout and the drawing.
+const LINK_CAP = 5000;
+const MAX_HIGHLIGHT = 5000;    // neighbours highlighted on selection
+const NB_FETCH = 300;          // neighbours whose captions the inspector fetches
+const NB_SHOW = 25;            // neighbours listed per relationship group
+const ZOOM_STEP = 1.25;
+
+const $ = (id) => document.getElementById(id);
+const state = {
+  cases: [], db: null, s: null, csr: null, graph: null,
+  colorMode: "label", shownTypes: new Set(), positions: null,
+  selected: null, simRunning: false, simStart: 0, contextLost: false,
+  // filters: label (per label index), relationship types (shownTypes), time range
+  labelHidden: null, range: null,
+  keywords: [],                // keyword filter (every keyword must be in the node text)
+  kwMatch: null,               // Uint8Array: node contains every keyword (from /api/search)
+  kwKeep: null,                // Uint8Array: node passes the keyword filter
+  kwToken: 0,                  // newest keyword search (older answers are dropped)
+  lkind: null,                 // node kind from its main label (GraphFilters.labelKinds)
+  labelMode: localStorage.getItem("webdft.labels") === "off" ? "off" : "auto",
+  labelTrack: null,            // label candidates (node indexes, highest degree first)
+  labelAsked: new Set(),       // nodes whose texts were requested for a label
+  rotation: 0, rotationTarget: 0,   // degrees the positions are turned / slider value
+  labelFrame: 0, labelDrawn: 0, labelTrackSet: new Set(), labelHubs: new Set(),
+  labelSampled: new Map(), labelSampleStale: true,
+  visible: null,               // Uint8Array (1 = shown) or null = every node shown
+  times: null,                 // {tMin, tMax, kind, span} from /api/times
+  histView: null,              // [lo, hi] of the time chart
+  hist: null,                  // {lo, hi, counts} as drawn
+  props: new Map(),            // node index -> {labels, props}
+  pending: new Map(),          // node index -> promise
+};
+let T = THEMES[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
+
+// ---------------------------------------------------------------- helpers
+
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function fmt(n) { return Number(n).toLocaleString("en-US"); }
+function secs(ms) { return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`; }
+function rgba(hex, alpha = 1) {
+  const v = parseInt(hex.slice(1), 16);
+  return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255, alpha];
+}
+function labelColor(name) { return name in LABEL_SLOT ? T.palette[LABEL_SLOT[name]] : T.other; }
+function nodeLabel(i) { return state.s.meta.labels[state.s.nodeLabel[i]]; }
+function nodeColor(i) {
+  if (state.colorMode === "anomaly") return state.s.nodeFlags[i] & FLAG.anomaly ? T.palette[7] : T.other;
+  return labelColor(nodeLabel(i));
+}
+function setStatus(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+}
+function shorten(s, n) { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+
+// Same names as fullCaption in graph2web/static/app.js
+const LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
+                     "User", "Page", "UserAgent", "Service", "LogFile", "Event"];
+function primaryLabel(labels) { return LABEL_ORDER.find((l) => labels.includes(l)) || labels[0] || "Node"; }
+function fullCaption(labels, p) {
+  if (!p) return "(not found)";
+  if (primaryLabel(labels) === "HighLevelEvent") return `HLE ${p.hle_id}: ${p.type ?? ""}`;
+  if ("event_id" in p) return `LLE ${p.event_id}: ${p.sigmadft_type || p.pattern || p.log_type || ""}`;
+  return String(p.ip ?? p.username ?? p.path ?? p.value ?? p.name ?? Object.values(p)[0] ?? "");
+}
+
+// ---------------------------------------------------------------- loader
+
+function showLoader(text, frac = null) {
+  $("loader").hidden = false;
+  $("loader-text").textContent = text;
+  $("loader-bar").style.width = frac == null ? "100%" : `${Math.round(frac * 100)}%`;
+  $("loader-bar").style.opacity = frac == null ? "0.3" : "1";
+}
+function hideLoader() { $("loader").hidden = true; }
+
+// ---------------------------------------------------------------- structure
+
+function parseStructure(buf) {
+  const dv = new DataView(buf);
+  if (new TextDecoder().decode(new Uint8Array(buf, 0, 4)) !== "SDGS") throw new Error("Not a SigmaDFT structure file");
+  const version = dv.getUint32(4, true), len = dv.getUint32(8, true);
+  if (version !== 1) throw new Error(`Unsupported structure version ${version}`);
+  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, len)));
+  const n = meta.nodes, m = meta.edges;
+  let off = 12 + len;
+  const nodeLabel = new Uint8Array(buf, off, n), nodeFlags = new Uint8Array(buf, off + n, n);
+  off += 2 * n; off += (4 - (off % 4)) % 4;
+  const src = new Uint32Array(buf, off, m); off += 4 * m;
+  const dst = new Uint32Array(buf, off, m); off += 4 * m;
+  const type = new Uint8Array(buf, off, m);
+  return { meta, n, m, nodeLabel, nodeFlags, src, dst, type };
+}
+
+// Compressed adjacency: edges of node v = edge[offset[v] .. offset[v+1])
+function buildCsr(s) {
+  const offset = new Uint32Array(s.n + 1);
+  for (let i = 0; i < s.m; i++) { offset[s.src[i] + 1]++; offset[s.dst[i] + 1]++; }
+  for (let v = 0; v < s.n; v++) offset[v + 1] += offset[v];
+  const fill = offset.slice(0, s.n), edge = new Uint32Array(2 * s.m);
+  for (let i = 0; i < s.m; i++) { edge[fill[s.src[i]]++] = i; edge[fill[s.dst[i]]++] = i; }
+  return { offset, edge };
+}
+function degree(v) { return state.csr.offset[v + 1] - state.csr.offset[v]; }
+
+async function fetchStructure(db) {
+  const res = await fetch(`api/structure?db=${encodeURIComponent(db)}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `HTTP ${res.status}`);
+  }
+  const total = Number(res.headers.get("content-length")) || 0;
+  const reader = res.body.getReader();
+  const out = total ? new Uint8Array(total) : null;
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (out) out.set(value, got); else chunks.push(value);
+    got += value.length;
+    showLoader(`Downloading the case: ${(got / 1e6).toFixed(1)}${total ? ` of ${(total / 1e6).toFixed(1)}` : ""} MB`,
+               total ? got / total : null);
+  }
+  if (out) return out.buffer;
+  const all = new Uint8Array(got);
+  let o = 0;
+  for (const c of chunks) { all.set(c, o); o += c.length; }
+  return all.buffer;
+}
+
+// ---------------------------------------------------------------- arrays for cosmos.gl
+
+function buildLinks() {
+  const s = state.s, vis = state.visible;
+  const keep = new Uint8Array(s.meta.rel_types.length);
+  s.meta.rel_types.forEach((t, i) => { keep[i] = state.shownTypes.has(t) ? 1 : 0; });
+  const shown = (i) => keep[s.type[i]] && (!vis || (vis[s.src[i]] && vis[s.dst[i]]));
+  const deg = new Uint32Array(s.n);
+  for (let i = 0; i < s.m; i++) if (shown(i)) { deg[s.src[i]]++; deg[s.dst[i]]++; }
+  const seen = new Uint32Array(s.n);
+  // the k-th link of a node with degree d > cap is kept when floor(k*cap/d) steps up
+  const take = (v) => {
+    const d = deg[v], k = seen[v]++;
+    return d <= LINK_CAP || Math.floor((k + 1) * LINK_CAP / d) > Math.floor(k * LINK_CAP / d);
+  };
+  const out = new Uint32Array(s.m * 2);
+  let count = 0, wanted = 0;
+  for (let i = 0; i < s.m; i++) {
+    if (!shown(i)) continue;
+    wanted++;
+    const a = s.src[i], b = s.dst[i];
+    const ka = take(a), kb = take(b);   // both counted, so each side stays evenly spread
+    if (!ka || !kb) continue;
+    out[2 * count] = a;
+    out[2 * count + 1] = b;
+    count++;
+  }
+  state.linkCount = { count, wanted };
+  return { links: Float32Array.from(out.subarray(0, 2 * count)), count, wanted };
+}
+
+function pointColors() {
+  const s = state.s, colors = new Float32Array(s.n * 4);
+  const byLabel = s.meta.labels.map((l) => rgba(labelColor(l)));
+  const anomaly = rgba(T.palette[7]), other = rgba(T.other, 0.55);
+  for (let i = 0; i < s.n; i++) {
+    const c = state.colorMode === "anomaly" ? (s.nodeFlags[i] & FLAG.anomaly ? anomaly : other) : byLabel[s.nodeLabel[i]];
+    colors.set(c, i * 4);
+  }
+  return colors;
+}
+
+function pointSizes() {
+  const s = state.s, sizes = new Float32Array(s.n);
+  for (let i = 0; i < s.n; i++) sizes[i] = Math.min(28, 2 + 1.6 * Math.log2(1 + degree(i)));
+  return sizes;
+}
+
+// ---------------------------------------------------------------- properties on demand
+
+async function fetchProps(indexes) {
+  const s = state.s, db = state.db;
+  const need = [...new Set(indexes)].filter((i) => !state.props.has(i) && !state.pending.has(i));
+  for (let k = 0; k < need.length; k += 2000) {
+    const part = need.slice(k, k + 2000);
+    const p = fetch("api/nodes", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ db, built_at: s.meta.built_at, idx: part }),
+    }).then(async (res) => {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+      if (state.db !== db) return;
+      for (const n of body.nodes) state.props.set(n.i, { labels: n.labels, props: n.props });
+    }).finally(() => { for (const i of part) state.pending.delete(i); });
+    for (const i of part) state.pending.set(i, p);
+  }
+  await Promise.all(indexes.map((i) => state.pending.get(i)).filter(Boolean));
+}
+
+// ---------------------------------------------------------------- cases
+
+async function loadCases() {
+  const list = $("case-list");
+  list.innerHTML = `<p class="muted">Connecting to Neo4j…</p>`;
+  $("btn-case-open").disabled = true;
+  try {
+    const res = await fetch("api/cases");
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    state.cases = body;
+  } catch (e) {
+    list.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    return;
+  }
+  const want = state.db || localStorage.getItem("webdft.db");
+  list.innerHTML = state.cases.length ? state.cases.map((c, k) => {
+    const cs = c.case || {};
+    const sub = [cs.stage ? `stage ${cs.stage}` : "no case facts", cs.rows != null ? `${fmt(cs.rows)} log rows` : null,
+                 cs.rule_source ? `rules ${cs.rule_source}` : null].filter(Boolean).join(" · ");
+    return `<label><input type="radio" name="case" value="${esc(c.db)}" ${c.db === want || (!want && k === 0) ? "checked" : ""}>` +
+      `<span class="name">${esc(c.db)}</span>` +
+      `<span class="size">${fmt(c.nodes)} nodes · ${fmt(c.relationships)} rel.</span>` +
+      `<span class="sub">${esc(sub)}${c.db === localStorage.getItem("webdft.db") ? " · last opened" : ""}</span></label>`;
+  }).join("") : `<p class="muted">No sigmadft-* database found.</p>`;
+  $("btn-case-open").disabled = !list.querySelector("input:checked");
+}
+
+function openCasePicker() {
+  if (LOCKED_CASE) return;
+  $("case-dialog").showModal();
+  loadCases();
+}
+
+function bindCasePicker() {
+  $("btn-case").addEventListener("click", openCasePicker);
+  $("btn-case-cancel").addEventListener("click", () => $("case-dialog").close());
+  $("case-list").addEventListener("change", () => { $("btn-case-open").disabled = false; });
+  const open = () => {
+    const pick = $("case-list").querySelector("input:checked");
+    if (!pick) return;
+    $("case-dialog").close();
+    openCase(pick.value).catch((e) => { hideLoader(); setStatus(`Could not open ${pick.value}: ${e.message}`, true); });
+  };
+  $("btn-case-open").addEventListener("click", open);
+  $("case-list").addEventListener("dblclick", (e) => { if (e.target.closest("label")) open(); });
+  $("case-dialog").addEventListener("click", (e) => { if (e.target === $("case-dialog")) $("case-dialog").close(); });
+}
+
+// ---------------------------------------------------------------- open a case
+
+async function openCase(db) {
+  if (!document.createElement("canvas").getContext("webgl2")) {
+    setStatus("WebGL2 is not available (blocked after a GPU reset? restart the browser).", true);
+    return;
+  }
+  closeInspector();
+  if (state.graph) { state.graph.destroy(); state.graph = null; }
+  $("graph").innerHTML = "";
+  state.db = db;
+  state.s = state.csr = null;
+  state.props = new Map();
+  state.pending = new Map();
+  state.labelTrack = null;
+  state.labelAsked = new Set();
+  state.rotation = state.rotationTarget = 0;
+  renderRotation();
+  $("labels").replaceChildren();
+  state.contextLost = false;
+  state.userMoved = false;
+  state.lastFit = performance.now();   // the first fit is cosmos.gl's fitViewOnInit
+  state.visible = state.range = state.times = state.histView = state.hist = null;
+  state.keywords = [];
+  state.kwMatch = state.kwKeep = state.lkind = null;
+  state.kwToken++;
+  $("search").value = "";
+  $("search").disabled = true;
+  renderTimeSection("Loading the case…");
+  renderChips();
+  if (!LOCKED_CASE) localStorage.setItem("webdft.db", db);
+  $("btn-case").textContent = db;
+  $("btn-case").classList.remove("empty");
+  $("btn-layout").disabled = true;
+  setStatus(`Opening ${db}…`);
+
+  const t0 = performance.now();
+  showLoader("Preparing the case on the server…");
+  const buf = await fetchStructure(db);
+  const tDown = performance.now() - t0;
+  showLoader("Reading the structure…");
+  await new Promise((r) => setTimeout(r, 0));
+  const s = state.s = parseStructure(buf);
+  state.csr = buildCsr(s);
+  state.labelHidden = new Uint8Array(s.meta.labels.length);
+  state.lkind = GraphFilters.labelKinds(s.n, s.nodeLabel, s.meta.labels);
+  const large = s.n > LARGE_NODES;
+  state.shownTypes = new Set(s.meta.rel_types.filter((t) => !large || !NOT_ACTOR.has(t)));
+  $("opt-links").checked = !large;
+  const positions = state.positions = new Float32Array(s.n * 2);
+  const r = 4096 * 0.45;
+  for (let i = 0; i < s.n; i++) {   // random start in a disk around the centre
+    const a = Math.random() * 2 * Math.PI, d = r * Math.sqrt(Math.random());
+    positions[2 * i] = 2048 + d * Math.cos(a);
+    positions[2 * i + 1] = 2048 + d * Math.sin(a);
+  }
+  renderLegend();
+  renderTypes();
+  showLoader("Drawing…");
+  await new Promise((r2) => setTimeout(r2, 0));
+  const drawn = draw();
+  hideLoader();
+  setStatus(`${db}: ${(buf.byteLength / 1e6).toFixed(1)} MB in ${secs(tDown)}, ` +
+            `drawn in ${secs(performance.now() - t0 - tDown)}` +
+            (large ? ". Large case: sequence relationships are off and relationships are not drawn (Display)." : "."));
+  renderChips();
+  $("search").disabled = false;
+  loadTimes(db, s);
+}
+
+function draw() {
+  const s = state.s;
+  const { links, count, wanted } = buildLinks();
+  const big = s.n > LARGE_NODES;
+  const graph = state.graph = new Cosmos.Graph($("graph"), {
+    backgroundColor: T.canvas,
+    pointDefaultColor: T.other,
+    linkDefaultColor: T.edge,
+    linkOpacity: big ? 0.25 : 0.6,
+    linkDefaultWidth: big ? 0.5 : 1,
+    linkDefaultArrows: !big,
+    renderLinks: $("opt-links").checked,
+    scalePointsOnZoom: true,
+    hoveredPointRingColor: T.ink,
+    focusedPointRingColor: T.ink,
+    pointGreyoutOpacity: 0.12,
+    linkGreyoutOpacity: 0.04,
+    showFPSMonitor: false,            // shown only while the layout runs (renderLayoutButton)
+    fitViewOnInit: true,
+    fitViewDelay: 1200,
+    randomSeed: 20261202,
+    attribution: "",
+    onSimulationStart: () => { state.simRunning = true; state.simStart = performance.now(); renderLayoutButton(); },
+    onSimulationTick: () => {
+      if (state.contextLost) return;
+      if (!state.simRunning) { state.simRunning = true; renderLayoutButton(); }
+      if (performance.now() - state.lastFit > 1500) autoFit(400);   // follow the layout as it spreads
+      if (performance.now() - state.labelDrawn > 120) scheduleLabels();
+    },
+    onSimulationEnd: () => { state.simRunning = false; renderLayoutButton(); autoFit(500); refreshLabelSample(); },
+    onSimulationPause: () => { state.simRunning = false; renderLayoutButton(); refreshLabelSample(); },
+    onSimulationUnpause: () => { state.simRunning = true; renderLayoutButton(); },
+    onZoomStart: (_e, userDriven) => { if (userDriven) state.userMoved = true; },
+    onZoom: () => scheduleLabels(),
+    onZoomEnd: () => refreshLabelSample(),
+    onPointMouseOver: (i) => showTooltip(i),
+    onPointMouseOut: () => hideTooltip(),
+    onPointClick: (i) => select(i),
+    onBackgroundClick: () => closeInspector(),
+  });
+  graph.setPointPositions(state.positions);
+  graph.setPointColors(pointColors());
+  graph.setPointSizes(state.sizes = pointSizes());
+  graph.setLinks(links);
+  graph.render();
+  state.simRunning = true;
+  watchContext();
+  renderLayoutButton();
+  renderCounts();
+  updateLabelTrack();
+  return { count, wanted };
+}
+
+// A GPU reset ends the WebGL context: say so instead of showing an empty canvas
+function watchContext() {
+  const canvas = $("graph").querySelector("canvas");
+  if (!canvas) { setTimeout(watchContext, 100); return; }
+  if (canvas.dataset.watched) return;
+  canvas.dataset.watched = "1";
+  canvas.addEventListener("webglcontextlost", () => {
+    state.contextLost = true;
+    state.simRunning = false;
+    renderLayoutButton();
+    $("btn-layout").disabled = true;
+    setStatus("The GPU stopped drawing this graph (WebGL context lost). The browser may now block WebGL " +
+              "for this site: restart it before trying again, with fewer relationship types.", true);
+  });
+}
+
+// Fit again until the user pans or zooms: the first fit is wrong when the page
+// was hidden (a tab opened in the background has no size yet) and the layout
+// keeps spreading after it.
+function autoFit(duration) {
+  if (!state.graph || state.userMoved || document.hidden) return;
+  state.lastFit = performance.now();
+  fitShown(duration);
+}
+
+// Fit the view to the shown nodes (hidden nodes keep their place far away, so
+// fitView alone may show a few filtered nodes as dots in an empty area)
+function fitShown(duration = 500) {
+  const g = state.graph, vis = state.visible;
+  if (!g) return;
+  if (!vis) { g.fitView(duration, undefined, true); return; }
+  const idx = [];
+  let maxSize = 0;
+  for (let i = 0; i < vis.length; i++) {
+    if (!vis[i]) continue;
+    idx.push(i);
+    if (state.sizes && state.sizes[i] > maxSize) maxSize = state.sizes[i];
+  }
+  if (!idx.length) return;
+  g.fitViewByPointIndices(idx, duration, 0.1, true);
+  // A few close nodes make the fit zoom far in, and points grow with the zoom:
+  // keep the biggest shown node at most ±1/6 of the graph area high
+  const cap = maxSize ? $("graph").clientHeight / 6 / maxSize : Infinity;
+  setTimeout(() => {
+    if (state.graph === g && g.getZoomLevel() > cap) g.zoom(cap, 200);
+  }, duration + 30);
+}
+document.addEventListener("visibilitychange", () => autoFit(0));
+
+function renderLayoutButton() {
+  $("btn-layout").disabled = !state.graph || state.contextLost;
+  $("btn-layout").textContent = state.simRunning ? "Pause layout" : "Run layout";
+  syncFpsMonitor();
+}
+
+// FPS monitor (top right of the graph) only while the layout runs; it closes
+// itself when the layout ends or is paused. Display > FPS monitor turns it off.
+function syncFpsMonitor() {
+  const g = state.graph;
+  if (!g) return;
+  const want = state.simRunning && !state.contextLost && $("opt-fps").checked;
+  if (!!g.config.showFPSMonitor !== want) g.setConfigPartial({ showFPSMonitor: want });
+}
+
+function shownCount() {
+  const s = state.s, vis = state.visible;
+  if (!vis) return s.n;
+  let k = 0;
+  for (let i = 0; i < s.n; i++) k += vis[i];
+  return k;
+}
+
+function renderCounts() {
+  const s = state.s, lc = state.linkCount;
+  if (!s) { $("counts").textContent = ""; return; }
+  const shown = shownCount();
+  $("counts").textContent = `${shown === s.n ? fmt(s.n) : `${fmt(shown)}/${fmt(s.n)}`} nodes · ` +
+    `${fmt(s.m)} relationships, ${fmt(lc ? lc.count : 0)} in the layout` +
+    (lc && lc.wanted > lc.count ? ` (${fmt(lc.wanted - lc.count)} hub relationships left out)` : "");
+}
+
+function renderLegend() { renderNodes(); renderColorLegend(); }
+
+// Node labels with a check box each (label filter) and shown / total counts
+function renderNodes() {
+  const s = state.s;
+  if (!s) return;
+  const shown = new Uint32Array(s.meta.labels.length), vis = state.visible;
+  if (vis) for (let i = 0; i < s.n; i++) shown[s.nodeLabel[i]] += vis[i];
+  const entries = s.meta.labels.map((l, k) => [l, k, s.meta.label_counts[l] || 0]).sort((x, y) => y[2] - x[2]);
+  $("nodes").innerHTML = entries.map(([l, k, c]) => {
+    const off = state.labelHidden[k];
+    return `<li class="${off ? "off" : ""}"><label><input type="checkbox" data-label="${k}" ${off ? "" : "checked"}>` +
+      `<span class="sw" style="background:${labelColor(l)}"></span><span>${esc(l)}</span>` +
+      `<span class="n">${vis && !off && shown[k] !== c ? `${fmt(shown[k])}/` : ""}${fmt(c)}</span></label></li>`;
+  }).join("");
+}
+
+// Floating legend of the node colors at the top right of the graph, for both
+// color modes (counts of the shown nodes): Label = one row per label with shown
+// nodes, Anomaly = Anomaly / Not anomaly. The header folds it (kept per browser).
+function renderColorLegend() {
+  const s = state.s, el = $("color-legend");
+  $("graph-panel").hidden = !s;
+  const gOpen = localStorage.getItem("webdft.graphPanelOpen") !== "0";
+  $("graph-panel-body").hidden = !gOpen;
+  $("btn-graph-panel").setAttribute("aria-expanded", String(gOpen));
+  $("graph-panel-sub").textContent = gOpen ? "" : `color by ${state.colorMode}`;
+  if (!s) { el.hidden = true; return; }
+  const vis = state.visible, open = localStorage.getItem("webdft.legendOpen") !== "0";
+  let rows, n = 0;
+  if (state.colorMode === "anomaly") {
+    let a = 0;
+    for (let i = 0; i < s.n; i++) {
+      if (vis && !vis[i]) continue;
+      n++;
+      if (s.nodeFlags[i] & FLAG.anomaly) a++;
+    }
+    rows = [["Anomaly", T.palette[7], a], ["Not anomaly", T.other, n - a]];
+  } else {
+    const shown = new Uint32Array(s.meta.labels.length);
+    for (let i = 0; i < s.n; i++) if (!vis || vis[i]) shown[s.nodeLabel[i]]++;
+    rows = s.meta.labels.map((l, k) => [l, labelColor(l), shown[k]]).filter((r) => r[2] > 0).sort((x, y) => y[2] - x[2]);
+    n = rows.reduce((t, r) => t + r[2], 0);
+  }
+  $("color-legend-total").textContent = `${fmt(n)} nodes`;
+  $("btn-legend").title = `${state.colorMode === "anomaly" ? "Anomaly" : "Label"} colors: show or hide the legend`;
+  $("color-legend-list").innerHTML = rows.map(([name, color, c]) =>
+    `<li><span class="sw" style="background:${color}"></span><span title="${esc(name)}">${esc(name)}</span>` +
+    `<span class="n">${fmt(c)}</span></li>`).join("");
+  $("color-legend-list").hidden = !open;
+  $("btn-legend").setAttribute("aria-expanded", String(open));
+  el.hidden = false;
+}
+
+function renderTypes() {
+  const s = state.s;
+  $("types").innerHTML = s.meta.rel_types.map((t) => {
+    const on = state.shownTypes.has(t);
+    return `<li class="${on ? "" : "off"}"><label><input type="checkbox" value="${esc(t)}" ${on ? "checked" : ""}>` +
+      `<span>${esc(t)}</span><span class="n">${fmt(s.meta.rel_counts[t] || 0)}</span></label></li>`;
+  }).join("");
+}
+
+// ---------------------------------------------------------------- filters
+
+function filterGraph() {
+  const s = state.s, t = state.times;
+  return { n: s.n, nodeLabel: s.nodeLabel, kind: t ? t.kind : new Uint8Array(s.n),
+           tMin: t ? t.tMin : null, tMax: t ? t.tMax : null,
+           lkind: state.lkind, offset: state.csr.offset, edge: state.csr.edge, src: s.src, dst: s.dst };
+}
+
+// Large cases: cosmos.gl needs ±2 s to take new positions or relationships of
+// ±875k nodes (wheeler: positions 1.9 s, relationships 1.6 s, our part ±0.5 s),
+// so show that it is working before the page blocks.
+// Returns a promise that resolves once the filters are applied.
+function applyFilters() {
+  if (!state.s || state.s.n <= LARGE_NODES) { applyFiltersNow(); return Promise.resolve(); }
+  showLoader("Applying filters…");
+  return new Promise((resolve) => setTimeout(() => {
+    try { applyFiltersNow(); } finally { hideLoader(); resolve(); }
+  }, 30));
+}
+
+// Recompute the shown nodes and hand cosmos.gl the new positions (a hidden
+// node gets NaN = absent, its position kept aside in state.positions) and the
+// relationships between shown nodes. The layout is not restarted.
+function applyFiltersNow() {
+  const s = state.s, g = state.graph;
+  if (!s || !g) return;
+  const prev = state.visible;
+  const anyNode = !!state.range || !!state.kwMatch || state.labelHidden.some(Boolean);
+  const vis = anyNode ? GraphFilters.visible(filterGraph(), state.labelHidden, state.range, state.kwMatch) : null;
+  let changed = !prev !== !vis;
+  if (!changed && vis) for (let i = 0; i < s.n; i++) if (prev[i] !== vis[i]) { changed = true; break; }
+  const wasRunning = state.simRunning;
+  if (changed) {
+    const cur = g.getPointPositionsArray(), saved = state.positions;
+    for (let i = 0; i < s.n; i++) {
+      if (prev && !prev[i]) continue;
+      saved[2 * i] = cur[2 * i];
+      saved[2 * i + 1] = cur[2 * i + 1];
+    }
+    const pos = new Float32Array(saved);
+    if (vis) for (let i = 0; i < s.n; i++) if (!vis[i]) pos[2 * i] = pos[2 * i + 1] = NaN;
+    state.visible = vis;
+    g.setPointPositions(pos, true);
+  }
+  g.setLinks(buildLinks().links);
+  g.render(undefined, 0);
+  if (wasRunning && !g.isSimulationRunning) g.unpause();
+  if (state.selected != null && vis && !vis[state.selected]) closeInspector();
+  if (changed) updateLabelTrack();
+  renderLegend();
+  renderTypes();
+  renderCounts();
+  renderChips();
+  renderTimeSection();
+}
+
+// Active filter bar under the top bar (as graph2web): one chip per filter,
+// x removes it; "Clear all" from two chips; "None active" without filters
+function renderChips() {
+  const s = state.s, chips = [];   // [kind, value, chip kind, chip value, title, swatch color]
+  if (s) {
+    if (state.range) {
+      const text = `${GraphFilters.formatTime(state.range[0])} – ${GraphFilters.formatTime(state.range[1])}`;
+      chips.push(["time", "", "Time", text, `Time range (UTC): ${text}`, null]);
+    }
+    state.keywords.forEach((k) => chips.push(["keyword", k, "Keyword", `"${k}"`, `Keyword: ${k}`, null]));
+    s.meta.labels.forEach((l, k) => {
+      if (state.labelHidden[k]) {
+        chips.push(["label", k, "Hidden node", l, `Nodes with label ${l} are hidden`,
+                    state.colorMode === "label" ? labelColor(l) : null]);
+      }
+    });
+    s.meta.rel_types.forEach((t) => {
+      if (!state.shownTypes.has(t)) chips.push(["type", t, "Hidden relationship", t, `Relationships ${t} are hidden`, null]);
+    });
+  }
+  $("filter-chips").innerHTML = chips.map(([kind, val, ckind, cval, title, color]) =>
+    `<li class="fchip" title="${esc(title)}">` +
+    (color ? `<span class="sw" style="background:${color}"></span>` : "") +
+    `<span class="fchip-kind">${esc(ckind)}</span><span class="fchip-val">${esc(cval)}</span>` +
+    `<button type="button" data-clear="${kind}" data-value="${esc(val)}" ` +
+    `aria-label="Remove filter: ${esc(ckind)} ${esc(cval)}" title="Remove this filter">×</button></li>`).join("");
+  $("filter-empty").hidden = chips.length > 0;
+  $("btn-filters-clear").hidden = chips.length < 2;
+}
+
+function clearFilter(kind, value) {
+  const s = state.s;
+  if (!s) return;
+  if (kind === "keyword") { setKeywords(state.keywords.filter((k) => k !== value)); return; }
+  if (kind === "time" || kind === "all") setRange(null, false);
+  if (kind === "label") state.labelHidden[Number(value)] = 0;
+  if (kind === "type") state.shownTypes.add(value);
+  if (kind === "all") {
+    state.labelHidden.fill(0);
+    state.shownTypes = new Set(s.meta.rel_types);
+    state.keywords = [];
+    state.kwMatch = state.kwKeep = null;
+    state.kwToken++;
+  }
+  applyFilters();
+}
+
+// ---------------------------------------------------------------- keywords
+// The server keeps a text index per case (full name + every property value,
+// lowercase; built once, wheeler ±150 s) and answers which nodes contain every
+// keyword; the rule that also shows linked nodes is GraphFilters.keywordMask.
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function searchNodes(s, keywords, token) {
+  for (;;) {
+    const res = await fetch("api/search", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ db: state.db, built_at: s.meta.built_at, keywords }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (state.s !== s || state.kwToken !== token) return null;
+    if (res.status === 202) {
+      showLoader(`Indexing the node text for search (once per case): ${fmt(body.done)} of ${fmt(body.total)} nodes`,
+                 body.total ? body.done / body.total : null);
+      await sleep(1000);
+      if (state.s !== s || state.kwToken !== token) return null;
+      continue;
+    }
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    const bin = atob(body.indices);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const view = new DataView(bytes.buffer), match = new Uint8Array(s.n);
+    for (let k = 0; k < body.count; k++) match[view.getUint32(4 * k, true)] = 1;
+    return { match, count: body.count };
+  }
+}
+
+async function setKeywords(list) {
+  const s = state.s;
+  if (!s) return;
+  const token = ++state.kwToken;
+  if (!list.length) {
+    state.keywords = [];
+    state.kwMatch = state.kwKeep = null;
+    applyFilters();
+    return;
+  }
+  $("search").disabled = true;
+  showLoader("Searching…");
+  try {
+    const found = await searchNodes(s, list, token);
+    if (!found) return;
+    state.keywords = list;
+    state.kwMatch = found.match;
+    state.kwKeep = GraphFilters.keywordMask(filterGraph(), found.match);
+    hideLoader();
+    await applyFilters();
+    if (state.kwToken !== token) return;
+    state.userMoved = false;          // a new keyword = a new view: fit it
+    autoFit(500);
+    const quoted = list.map((k) => `"${k}"`).join(" and ");
+    setStatus(found.count
+      ? `${fmt(found.count)} nodes contain ${quoted}; ${fmt(shownCount())} nodes shown (with linked events and entities).`
+      : `No node contains ${quoted}.`, !found.count);
+  } catch (e) {
+    if (state.kwToken === token) { hideLoader(); setStatus(`Search failed: ${e.message}`, true); }
+  } finally {
+    if (state.s === s && state.kwToken === token) $("search").disabled = false;
+  }
+}
+
+function addKeyword(raw) {
+  const k = raw.trim();
+  if (!k || !state.s) return;
+  $("search").value = "";
+  if (state.keywords.some((x) => x.toLowerCase() === k.toLowerCase())) return;
+  setKeywords([...state.keywords, k]);
+}
+
+// ---------------------------------------------------------------- node labels
+// cosmos.gl draws no text, so labels are HTML over the canvas (#labels). Only
+// the most connected shown nodes are candidates (LABEL_TRACK, highest degree
+// first; the selected node always), their positions read back from the GPU by
+// cosmos.gl's point tracker. A label is drawn when its node is at least
+// LABEL_MIN_R px on screen (the LABEL_HUBS most connected: at any size) (so zooming in shows more), on screen, and not over
+// a label already placed (more connected nodes win), at most LABEL_MAX.
+// Texts come from /api/nodes (fetched for the nodes about to be labeled).
+
+const LABEL_HUBS = 10;          // most connected shown nodes: labeled at any size
+const LABEL_GAP = 8;            // free space kept around each label (px)
+const LABEL_TRACK = 2000, LABEL_MAX = 60, LABEL_MIN_R = 4, LABEL_CHARS = 32, LABEL_H = 16;
+
+// Shown nodes with the highest degree (degree threshold from a count per
+// degree, then sorted: no sort of all 875k nodes)
+function updateLabelTrack() {
+  const s = state.s, g = state.graph;
+  if (!s || !g) return;
+  const vis = state.visible, off = state.csr.offset, cap = 4096;
+  const count = new Uint32Array(cap + 1);
+  for (let i = 0; i < s.n; i++) if (!vis || vis[i]) count[Math.min(cap, off[i + 1] - off[i])]++;
+  let min = cap, total = 0;
+  for (; min > 0; min--) { total += count[min]; if (total >= LABEL_TRACK) break; }
+  const idx = [];
+  for (let i = 0; i < s.n; i++) if ((!vis || vis[i]) && off[i + 1] - off[i] >= min) idx.push(i);
+  idx.sort((a, b) => (off[b + 1] - off[b]) - (off[a + 1] - off[a]) || a - b);
+  idx.length = Math.min(idx.length, LABEL_TRACK);
+  state.labelHubs = new Set(idx.slice(0, LABEL_HUBS));
+  if (state.selected != null && !idx.includes(state.selected)) idx.push(state.selected);
+  state.labelTrack = idx;
+  state.labelTrackSet = new Set(idx);
+  g.trackPointPositionsByIndices(idx);
+  refreshLabelSample();
+}
+
+// Shown nodes on screen that are at least LABEL_MIN_R px, most connected first
+// (at most LABEL_LOCAL): Map index -> [x, y] in space coordinates. cosmos.gl's
+// own sampler (getSampledPointPositionsMap) keeps one point per cell, mostly the
+// small Page nodes, so it misses the more connected nodes next to them.
+const LABEL_LOCAL = 400;
+function onScreenCandidates(g, W, H) {
+  const out = new Map(), s = state.s, vis = state.visible, sizes = state.sizes, off = state.csr.offset;
+  const pos = g.getPointPositionsArray();
+  if (!pos.length) return out;
+  const a = g.screenToSpacePosition([0, 0]), b = g.screenToSpacePosition([W, H]);
+  const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+  const perUnit = g.spaceToScreenRadius(100) / 100;          // screen px per unit of point radius
+  const minSize = (2 * LABEL_MIN_R) / perUnit;               // point size (diameter) needed
+  const cand = [];
+  for (let i = 0; i < s.n; i++) {
+    if (sizes[i] < minSize || (vis && !vis[i])) continue;
+    const x = pos[2 * i], y = pos[2 * i + 1];
+    if (x >= x0 && x <= x1 && y >= y0 && y <= y1) cand.push(i);
+  }
+  cand.sort((p, q) => (off[q + 1] - off[q]) - (off[p + 1] - off[p]) || p - q);
+  for (let k = 0; k < Math.min(cand.length, LABEL_LOCAL); k++) {
+    const i = cand[k];
+    out.set(i, [pos[2 * i], pos[2 * i + 1]]);
+  }
+  return out;
+}
+
+function refreshLabelSample() {
+  state.labelSampleStale = true;
+  scheduleLabels();
+}
+
+function scheduleLabels() {
+  if (!state.labelFrame) state.labelFrame = requestAnimationFrame(renderLabels);
+}
+
+let labelCtx = null;
+const labelWidths = new Map();
+function labelWidth(text) {
+  let w = labelWidths.get(text);
+  if (w === undefined) {
+    if (!labelCtx) labelCtx = document.createElement("canvas").getContext("2d");
+    labelCtx.font = `12px ${getComputedStyle(document.body).fontFamily}`;
+    w = Math.ceil(labelCtx.measureText(text).width) + 4;
+    if (labelWidths.size > 20000) labelWidths.clear();
+    labelWidths.set(text, w);
+  }
+  return w;
+}
+
+function renderLabels() {
+  state.labelFrame = 0;
+  state.labelDrawn = performance.now();
+  const box = $("labels"), g = state.graph;
+  const placed = [], want = [];
+  if (g && state.labelMode !== "off" && state.labelTrack && !state.contextLost) {
+    const pos = g.getTrackedPointPositionsMap({ nonBlocking: true });   // the first read blocks, later ones are cached + refreshed
+    // plus the most connected nodes on screen, so zooming in also labels local
+    // nodes that are not among the most connected of the whole graph
+    // Reading every position back is ±40 ms on wheeler, so the on-screen nodes are
+    // found again only when the view settles (labelSampleStale: zoom/pan end,
+    // layout stop, filters); while the layout runs points move, so only the
+    // tracked nodes are labeled.
+    if (state.simRunning) state.labelSampled = new Map();
+    else if (state.labelSampleStale) {
+      state.labelSampled = onScreenCandidates(g, box.clientWidth, box.clientHeight);
+      state.labelSampleStale = false;
+    }
+    const sampled = state.labelSampled;
+    const off = state.csr.offset, deg = (v) => off[v + 1] - off[v];
+    const extra = [...sampled.keys()].filter((i) => !state.labelTrackSet.has(i)).sort((a, b) => deg(b) - deg(a) || a - b);
+    const merged = [], track = state.labelTrack;
+    for (let a = 0, b = 0; a < track.length || b < extra.length;) {
+      if (b >= extra.length || (a < track.length && deg(track[a]) >= deg(extra[b]))) merged.push(track[a++]);
+      else merged.push(extra[b++]);
+    }
+    const W = box.clientWidth, H = box.clientHeight, vis = state.visible;
+    const order = state.selected != null ? [state.selected, ...merged] : merged;
+    for (let k = 0; k < order.length; k++) {
+      const i = order[k];
+      if (placed.length >= LABEL_MAX) break;
+      if (vis && !vis[i]) continue;
+      const forced = k === 0 && state.selected != null;      // the selected node, always labeled
+      if (!forced && i === state.selected) continue;           // ... once
+      const p = pos.get(i) || sampled.get(i);
+      if (!p || !Number.isFinite(p[0])) continue;
+      const r = g.spaceToScreenRadius(state.sizes[i] / 2);
+      if (!forced && r < LABEL_MIN_R && !state.labelHubs.has(i)) continue;
+      const [x, y] = g.spaceToScreenPosition(p);
+      if (x < -r || x > W + r || y < -LABEL_H || y > H + LABEL_H) continue;
+      const q = state.props.get(i);
+      if (!q) { if (!state.labelAsked.has(i)) want.push(i); continue; }
+      const text = shorten(fullCaption(q.labels, q.props), LABEL_CHARS);
+      const w = labelWidth(text), bx = x + r + 3, by = y - LABEL_H / 2;
+      const G = LABEL_GAP;
+      if (!forced && placed.some((b) => bx < b.x + b.w + G && bx + w + G > b.x && by < b.y + LABEL_H + G && by + LABEL_H + G > b.y)) continue;
+      placed.push({ x: bx, y: by, w, text, sel: forced });
+    }
+  }
+  const kids = box.children;
+  for (let k = 0; k < placed.length; k++) {
+    const b = placed[k];
+    let d = kids[k];
+    if (!d) { d = document.createElement("div"); d.className = "nlabel"; box.append(d); }
+    if (d.textContent !== b.text) d.textContent = b.text;
+    d.classList.toggle("sel", b.sel);
+    d.style.transform = `translate(${Math.round(b.x)}px, ${Math.round(b.y)}px)`;
+  }
+  while (kids.length > placed.length) box.lastChild.remove();
+  if (want.length) {
+    const part = want.slice(0, 300);
+    part.forEach((i) => state.labelAsked.add(i));
+    const s = state.s;
+    fetchProps(part).then(() => { if (state.s === s) scheduleLabels(); }).catch(() => {});
+  }
+}
+
+function setLabelMode(mode) {
+  state.labelMode = mode;
+  localStorage.setItem("webdft.labels", mode);
+  document.querySelectorAll("[data-labels]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.labels === mode)));
+  scheduleLabels();
+}
+
+// ---------------------------------------------------------------- rotation
+// cosmos.gl's camera (d3-zoom) has no rotation, and a CSS-rotated canvas would
+// break hover and click, so rotating turns the node positions (shown and
+// hidden) around the centre of the view: the picture turns, labels, hover and
+// the layout stay right. Positive = clockwise on screen. Large cases apply the
+// angle when the slider is released (cosmos.gl takes ±2 s for 875k positions).
+
+function rotateBy(deg) {
+  const g = state.graph, s = state.s;
+  if (!g || !s || !deg) return;
+  const box = $("graph");
+  const c = g.screenToSpacePosition([box.clientWidth / 2, box.clientHeight / 2]);
+  const p0 = g.spaceToScreenPosition(c), p1 = g.spaceToScreenPosition([c[0], c[1] + 1]);
+  const sign = p1[1] > p0[1] ? 1 : -1;            // space y down (as the screen) or up
+  const t = sign * deg * Math.PI / 180, cos = Math.cos(t), sin = Math.sin(t);
+  const cur = g.getPointPositionsArray(), saved = state.positions, vis = state.visible;
+  const wasRunning = state.simRunning;
+  for (let i = 0; i < s.n; i++) {
+    if (!vis || vis[i]) { saved[2 * i] = cur[2 * i]; saved[2 * i + 1] = cur[2 * i + 1]; }
+    const dx = saved[2 * i] - c[0], dy = saved[2 * i + 1] - c[1];
+    saved[2 * i] = c[0] + dx * cos - dy * sin;
+    saved[2 * i + 1] = c[1] + dx * sin + dy * cos;
+  }
+  const pos = new Float32Array(saved);
+  if (vis) for (let i = 0; i < s.n; i++) if (!vis[i]) pos[2 * i] = pos[2 * i + 1] = NaN;
+  g.setPointPositions(pos, true);
+  g.render(undefined, 0);
+  if (wasRunning && !g.isSimulationRunning) g.unpause();
+  refreshLabelSample();
+}
+
+function renderRotation() {
+  const a = state.rotationTarget;
+  $("rotate-angle").value = String(a);
+  $("rotate-angle-val").textContent = `${a}°`;
+  $("btn-rotate-reset").disabled = a === 0;
+  $("btn-rotate").classList.toggle("rotated", a !== 0);
+  $("btn-rotate").querySelector("svg").style.transform = a ? `rotate(${a}deg)` : "";
+}
+
+// Turn the graph to angle (degrees, -180..180, relative to the case as loaded)
+function setRotation(angle, now = true) {
+  state.rotationTarget = Math.max(-180, Math.min(180, Math.round(angle)));
+  renderRotation();
+  if (!now) return;
+  const delta = state.rotationTarget - state.rotation;
+  if (!delta || !state.graph) return;
+  const big = state.s && state.s.n > LARGE_NODES;
+  const run = () => { rotateBy(state.rotationTarget - state.rotation); state.rotation = state.rotationTarget; };
+  if (!big) { run(); return; }
+  showLoader("Rotating…");
+  setTimeout(() => { try { run(); } finally { hideLoader(); } }, 30);
+}
+
+function toggleRotatePanel(open = $("rotate-panel").hidden) {
+  $("rotate-panel").hidden = !open;
+  $("btn-rotate").setAttribute("aria-expanded", String(open));
+}
+
+function bindRotation() {
+  let frame = 0;
+  $("btn-rotate").addEventListener("click", (e) => { e.stopPropagation(); toggleRotatePanel(); });
+  $("rotate-angle").addEventListener("input", (e) => {
+    const big = state.s && state.s.n > LARGE_NODES;
+    setRotation(Number(e.target.value), false);
+    if (big || frame) return;                      // large: applied on release ("change")
+    frame = requestAnimationFrame(() => { frame = 0; setRotation(state.rotationTarget); });
+  });
+  $("rotate-angle").addEventListener("change", (e) => setRotation(Number(e.target.value)));
+  $("btn-rotate-reset").addEventListener("click", () => setRotation(0));
+  document.addEventListener("click", (e) => {
+    if (!$("rotate-panel").hidden && !e.target.closest("#rotate-panel, #btn-rotate")) toggleRotatePanel(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("rotate-panel").hidden) toggleRotatePanel(false);
+  });
+}
+
+// ---------------------------------------------------------------- time range
+
+const BINS = 56;
+
+async function loadTimes(db, s) {
+  renderTimeSection();
+  try {
+    const res = await fetch(`api/times?db=${encodeURIComponent(db)}&built_at=${encodeURIComponent(s.meta.built_at)}`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || `HTTP ${res.status}`);
+    }
+    const buf = await res.arrayBuffer();
+    if (state.s !== s) return;
+    if (new TextDecoder().decode(new Uint8Array(buf, 0, 4)) !== "SDGT") throw new Error("Not a SigmaDFT times file");
+    const off = 12 + new DataView(buf).getUint32(8, true);
+    const tMin = new Float64Array(buf, off, s.n), tMax = new Float64Array(buf, off + 8 * s.n, s.n);
+    const kind = GraphFilters.kinds(s.n, s.nodeLabel, s.meta.labels, tMin);
+    const span = GraphFilters.eventSpan(kind, tMin);
+    state.times = { tMin, tMax, kind, span };
+    state.histView = span;
+    renderTimeSection();
+  } catch (e) {
+    if (state.s === s) renderTimeSection(`Could not load the event times: ${e.message}`);
+  }
+}
+
+// Events in range that the chart counts too: label not hidden, keyword filter passed
+function eventsInRange(range) {
+  const t = state.times, keep = state.kwKeep, hidden = state.labelHidden, lab = state.s.nodeLabel;
+  let k = 0, first = Infinity, last = -Infinity;
+  for (let i = 0; i < t.kind.length; i++) {
+    if (t.kind[i] !== GraphFilters.KIND_EVENT || hidden[lab[i]] || (keep && !keep[i])) continue;
+    const v = t.tMin[i];
+    if (range && (v < range[0] || v > range[1])) continue;
+    k++;
+    if (v < first) first = v;
+    if (v > last) last = v;
+  }
+  return { count: k, first, last };
+}
+
+function renderTimeSection(message) {
+  const t = state.times;
+  $("time-total").textContent = "";
+  $("btn-time").classList.remove("active");
+  if (message || !t) {
+    $("time-status").textContent = message || (state.s ? "Loading the event times…" : "No case loaded.");
+    $("time-body").hidden = true;
+    return;
+  }
+  if (!t.span) {
+    $("time-status").textContent = "This case has no event times.";
+    $("time-body").hidden = true;
+    return;
+  }
+  const all = eventsInRange(null).count;
+  const inRange = state.range ? eventsInRange(state.range).count : all;
+  $("time-status").textContent = state.range
+    ? `${fmt(inRange)} of ${fmt(all)} events in the range`
+    : `${fmt(all)} events; drag on the chart or type a range.`;
+  // header: the filter stays visible while the section is closed
+  $("time-total").textContent = state.range ? `${fmt(inRange)}/${fmt(all)} events` : "";
+  $("btn-time").classList.toggle("active", !!state.range);
+  $("btn-time").title = state.range
+    ? `Time filter on: ${fmt(inRange)} of ${fmt(all)} events, ${GraphFilters.formatTime(state.range[0])} to ` +
+      `${GraphFilters.formatTime(state.range[1])} UTC`
+    : "Show or hide the time range filter";
+  $("time-body").hidden = false;
+  $("btn-time-zoom").disabled = !state.range;
+  $("btn-time-full").disabled = state.histView[0] === t.span[0] && state.histView[1] === t.span[1];
+  drawHistogram();
+}
+
+function histDomain() {
+  let [lo, hi] = state.histView;
+  if (hi - lo < 1) { lo -= 30; hi += 30; }
+  return [lo, hi];
+}
+
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function drawHistogram(drag = null) {
+  const c = $("hist"), t = state.times;
+  if (!t || !t.span || $("time-body").hidden || $("time-panel").hidden) return;
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  c.width = Math.round(w * dpr);
+  c.height = Math.round(h * dpr);
+  const ctx = c.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const [lo, hi] = histDomain();
+  const counts = GraphFilters.histogram(filterGraph(), state.labelHidden, lo, hi, BINS, state.kwKeep);
+  state.hist = { lo, hi, counts };
+  let max = 1;
+  for (const v of counts) if (v > max) max = v;
+  const bw = w / BINS, step = (hi - lo) / BINS;
+  const ink = cssVar("--ink"), off = cssVar("--line");
+  for (let b = 0; b < BINS; b++) {
+    if (!counts[b]) continue;
+    const s0 = lo + b * step, s1 = s0 + step;
+    const inRange = !state.range || (s1 >= state.range[0] && s0 <= state.range[1]);
+    const bh = Math.max(2, (h - 4) * counts[b] / max);
+    ctx.fillStyle = inRange ? ink : off;
+    ctx.fillRect(b * bw + 0.5, h - bh, Math.max(1, bw - 1), bh);
+  }
+  if (drag) {
+    const x0 = Math.min(drag.x0, drag.x1), x1 = Math.max(drag.x0, drag.x1);
+    ctx.fillStyle = document.documentElement.dataset.theme === "dark" ? "rgba(240,239,236,.12)" : "rgba(11,11,11,.08)";
+    ctx.fillRect(x0, 0, Math.max(1, x1 - x0), h);
+  }
+  ctx.fillStyle = off;
+  ctx.fillRect(0, h - 1, w, 1);
+  $("hist-lo").textContent = GraphFilters.formatTime(lo).slice(0, 16);
+  $("hist-hi").textContent = GraphFilters.formatTime(hi).slice(0, 16);
+}
+
+// range = [from, to] in seconds, or null; apply = recompute the shown nodes
+function setRange(range, apply = true) {
+  state.range = range;
+  $("time-from").value = range ? GraphFilters.formatTime(range[0]) : "";
+  $("time-to").value = range ? GraphFilters.formatTime(range[1]) : "";
+  $("time-from").removeAttribute("aria-invalid");
+  $("time-to").removeAttribute("aria-invalid");
+  if (apply) applyFilters();
+}
+
+function applyTimeInputs() {
+  const t = state.times;
+  if (!t || !t.span) return;
+  const fromText = $("time-from").value.trim(), toText = $("time-to").value.trim();
+  if (!fromText && !toText) { setRange(null); return; }
+  const from = fromText ? GraphFilters.parseTime(fromText) : t.span[0];
+  const to = toText ? GraphFilters.parseTime(toText, true) : t.span[1];
+  const bad = from == null || to == null || from > to;
+  $("time-from").setAttribute("aria-invalid", String(from == null || bad && from != null && to != null));
+  $("time-to").setAttribute("aria-invalid", String(to == null || bad && from != null && to != null));
+  if (bad) {
+    setStatus(from == null || to == null ? "Type times as yyyy/mm/dd hh:mm:ss (UTC)." : "From must be before To.", true);
+    return;
+  }
+  setRange([from, to]);
+}
+
+function bindTime() {
+  const c = $("hist");
+  let drag = null;
+  const binAt = (x) => Math.max(0, Math.min(BINS - 1, Math.floor(x / (c.clientWidth / BINS))));
+  c.addEventListener("pointerdown", (e) => {
+    if (!state.hist) return;
+    c.setPointerCapture(e.pointerId);
+    drag = { x0: e.offsetX, x1: e.offsetX };
+    drawHistogram(drag);
+  });
+  c.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    drag.x1 = Math.max(0, Math.min(c.clientWidth, e.offsetX));
+    drawHistogram(drag);
+  });
+  c.addEventListener("pointerup", () => {
+    if (!drag) return;
+    const { lo, hi, counts } = state.hist, step = (hi - lo) / BINS;
+    let a, b;
+    if (Math.abs(drag.x1 - drag.x0) < 3) {
+      // click: that bar, or the nearest bar with events within 2 bins
+      const k = binAt(drag.x0);
+      const near = [0, -1, 1, -2, 2].map((d) => k + d).find((j) => j >= 0 && j < BINS && counts[j]);
+      if (near === undefined) { drag = null; drawHistogram(); return; }
+      a = b = near;
+    } else {
+      a = binAt(Math.min(drag.x0, drag.x1));
+      b = binAt(Math.max(drag.x0, drag.x1));
+    }
+    drag = null;
+    setRange([lo + a * step, lo + (b + 1) * step]);
+  });
+  $("btn-time-apply").addEventListener("click", applyTimeInputs);
+  for (const id of ["time-from", "time-to"]) {
+    $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") applyTimeInputs(); });
+  }
+  $("btn-time-clear").addEventListener("click", () => setRange(null));
+  $("btn-time-zoom").addEventListener("click", () => {
+    if (!state.range) return;
+    const { count, first, last } = eventsInRange(state.range);
+    if (!count) return;
+    const pad = Math.max(1, (last - first) / (BINS - 2));
+    state.histView = [first - pad, last + pad];
+    renderTimeSection();
+  });
+  $("btn-time-full").addEventListener("click", () => { state.histView = state.times.span; renderTimeSection(); });
+  window.addEventListener("resize", () => { drawHistogram(); refreshLabelSample(); });
+  document.querySelectorAll("[data-labels]").forEach((b) => b.addEventListener("click", () => setLabelMode(b.dataset.labels)));
+  setLabelMode(state.labelMode);
+}
+
+// ---------------------------------------------------------------- hover
+
+let hoverTimer = 0, hoverIndex = null, mouse = { x: 0, y: 0 };
+
+function showTooltip(i) {
+  hoverIndex = i;
+  clearTimeout(hoverTimer);
+  const tip = $("tooltip");
+  const place = () => {
+    const rect = $("stage").getBoundingClientRect();
+    tip.style.left = `${Math.min(mouse.x - rect.left + 14, rect.width - 370)}px`;
+    tip.style.top = `${mouse.y - rect.top + 14}px`;
+  };
+  const fill = () => {
+    if (hoverIndex !== i) return;
+    const p = state.props.get(i);
+    tip.innerHTML = `<div class="lab">${esc(nodeLabel(i))} · ${fmt(degree(i))} relationships</div>` +
+      (p ? `<div class="cap">${esc(shorten(fullCaption(p.labels, p.props), 160))}</div>` : "");
+    tip.hidden = false;
+    place();
+  };
+  fill();
+  if (!state.props.has(i)) hoverTimer = setTimeout(() => fetchProps([i]).then(fill).catch(() => {}), 120);
+}
+function hideTooltip() { hoverIndex = null; clearTimeout(hoverTimer); $("tooltip").hidden = true; }
+
+// ---------------------------------------------------------------- selection + inspector
+
+function neighbourEdges(i) {
+  const { offset, edge } = state.csr;
+  return edge.subarray(offset[i], offset[i + 1]);
+}
+
+function select(i, zoom = false) {
+  const g = state.graph;
+  if (!g) return;
+  state.selected = i;
+  hideTooltip();
+  const edges = neighbourEdges(i), s = state.s;
+  let highlight;
+  if (edges.length <= MAX_HIGHLIGHT) {
+    const set = new Set([i]);
+    for (const e of edges) set.add(s.src[e] === i ? s.dst[e] : s.src[e]);
+    highlight = [...set];
+  } else {
+    highlight = undefined;   // hub: only the focus ring, greying out the rest would hide the graph
+  }
+  g.setConfigPartial({ focusedPointIndex: i, highlightedPointIndices: highlight });
+  if (zoom) { state.userMoved = true; g.zoomToPointByIndex(i, 600, 3, false); }
+  renderInspector(i);
+  if (state.labelTrack && !state.labelTrack.includes(i)) updateLabelTrack();
+  else scheduleLabels();
+}
+
+function closeInspector() {
+  state.selected = null;
+  $("inspector").hidden = true;
+  scheduleLabels();
+  if (state.graph) state.graph.setConfigPartial({ focusedPointIndex: undefined, highlightedPointIndices: undefined });
+}
+
+const SHOW_FIRST = ["datetime", "timestamp_desc", "sigmadft_type", "sigmadft_category", "log_file", "log_type",
+                    "pattern", "type", "category", "count", "first_event_id", "last_event_id",
+                    "date_time_min", "date_time_max", "description"];
+const LONG_TEXT = ["message", "decoded_payload", "evidence_message", "sigmadft_description"];
+
+async function renderInspector(i) {
+  const s = state.s, ins = $("inspector");
+  ins.hidden = false;
+  $("ins-title").textContent = `${nodeLabel(i)} (loading…)`;
+  $("ins-body").innerHTML = "";
+
+  // neighbours grouped by relationship type and direction (from the structure)
+  const groups = new Map();
+  for (const e of neighbourEdges(i)) {
+    const out = s.src[e] === i;
+    const key = `${out ? "→" : "←"} ${s.meta.rel_types[s.type[e]]}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = []);
+    g.push(out ? s.dst[e] : s.src[e]);
+  }
+  const groupList = [...groups.entries()].sort((a, b) => a[1].length - b[1].length);
+  const fetchList = [i];
+  for (const [, nb] of groupList) for (const v of nb.slice(0, NB_SHOW)) if (fetchList.length < NB_FETCH) fetchList.push(v);
+  try {
+    await fetchProps(fetchList);
+  } catch (e) {
+    if (state.selected === i) $("ins-body").innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    return;
+  }
+  if (state.selected !== i) return;
+
+  const me = state.props.get(i) || { labels: [nodeLabel(i)], props: null };
+  const p = me.props || {};
+  $("ins-title").textContent = fullCaption(me.labels, me.props);
+  const f = s.nodeFlags[i];
+  const chips = me.labels.map((l) => `<span class="chip"><span class="sw" style="background:${labelColor(l)}"></span>${esc(l)}</span>`);
+  if (f & FLAG.anomaly) chips.push(`<span class="chip"><span class="sw" style="background:${T.palette[7]}"></span>anomaly</span>`);
+  if (f & FLAG.unrecognized) chips.push(`<span class="chip">unrecognized</span>`);
+
+  const facts = SHOW_FIRST.filter((k) => p[k] != null && p[k] !== "")
+    .map((k) => `<dt>${esc(k)}</dt><dd>${esc(shorten(p[k], 300))}</dd>`).join("");
+  const longs = LONG_TEXT.filter((k) => p[k]).map((k) => `<h3>${esc(k)}</h3><pre class="log">${esc(p[k])}</pre>`).join("");
+
+  const nb = groupList.map(([key, list]) => {
+    const items = list.slice(0, NB_SHOW).map((v) => {
+      const q = state.props.get(v);
+      const cap = q ? fullCaption(q.labels, q.props) : `${nodeLabel(v)} #${v}`;
+      return `<li><button type="button" data-node="${v}"><span class="sw" style="background:${nodeColor(v)}"></span>` +
+        `<span class="t">${esc(shorten(cap, 90))}` +
+        `${state.visible && !state.visible[v] ? ' <span class="muted">(hidden by filters)</span>' : ""}</span></button></li>`;
+    }).join("");
+    const more = list.length > NB_SHOW ? `<li class="more">and ${fmt(list.length - NB_SHOW)} more</li>` : "";
+    return `<div class="nb-group"><div class="head">${esc(key)} · ${fmt(list.length)}</div><ul>${items}${more}</ul></div>`;
+  }).join("");
+
+  const all = Object.keys(p).sort().map((k) =>
+    `<tr><td>${esc(k)}</td><td>${esc(typeof p[k] === "object" ? JSON.stringify(p[k]) : p[k])}</td></tr>`).join("");
+
+  $("ins-body").innerHTML =
+    `<div class="chips">${chips.join("")}</div>` +
+    (facts ? `<h3>Facts</h3><dl class="facts">${facts}</dl>` : "") + longs +
+    `<h3>Relationships · ${fmt(degree(i))}</h3>${nb || `<p class="muted">None.</p>`}` +
+    `<details><summary>All properties (${Object.keys(p).length})</summary><table class="props">${all}</table></details>`;
+}
+
+// ---------------------------------------------------------------- theme
+
+function applyTheme(name) {
+  document.documentElement.dataset.theme = name;
+  localStorage.setItem("webdft.theme", name);
+  T = THEMES[name];
+  document.querySelectorAll("[data-theme-choice]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themeChoice === name)));
+  if (state.graph) {
+    state.graph.setConfigPartial({ backgroundColor: T.canvas, linkDefaultColor: T.edge, pointDefaultColor: T.other,
+                                   hoveredPointRingColor: T.ink, focusedPointRingColor: T.ink });
+    state.graph.setPointColors(pointColors());
+    state.graph.render();
+  }
+  renderLegend();
+  drawHistogram();
+  if (state.selected != null) renderInspector(state.selected);
+}
+
+// ---------------------------------------------------------------- wiring
+
+function bind() {
+  bindCasePicker();
+  $("link-cap").textContent = fmt(LINK_CAP);
+  $("stage").addEventListener("mousemove", (e) => { mouse = { x: e.clientX, y: e.clientY }; });
+  $("btn-layout").addEventListener("click", () => {
+    const g = state.graph;
+    if (!g) return;
+    if (state.simRunning) g.pause();
+    else if (g.progress > 0 && g.progress < 1) g.unpause();
+    else g.start(1);
+  });
+  const zoomBy = (f) => {
+    if (!state.graph) return;
+    state.userMoved = true;
+    state.graph.zoom(state.graph.getZoomLevel() * f, 200);
+  };
+  $("btn-zoom-in").addEventListener("click", () => zoomBy(ZOOM_STEP));
+  $("btn-zoom-out").addEventListener("click", () => zoomBy(1 / ZOOM_STEP));
+  $("btn-zoom-fit").addEventListener("click", () => fitShown(500));
+  bindRotation();
+  // FPS monitor under the Graph section + legend, whatever their height
+  new ResizeObserver(() => {
+    $("stage").style.setProperty("--legend-h", `${$("graph-float").offsetHeight}px`);
+  }).observe($("graph-float"));
+  // top bar, left of the brand: show / hide the sidebar (kept per browser)
+  const setSidebar = (on) => {
+    document.body.classList.toggle("no-sidebar", !on);
+    $("btn-sidebar").setAttribute("aria-pressed", String(on));
+    localStorage.setItem("webdft.sidebar", on ? "1" : "0");
+    window.dispatchEvent(new Event("resize"));      // canvas, histogram and labels follow the new width
+  };
+  setSidebar(localStorage.getItem("webdft.sidebar") !== "0");
+  $("btn-sidebar").addEventListener("click", () => setSidebar(document.body.classList.contains("no-sidebar")));
+  // top bar: show / hide the Graph and Legend panels together; always shown when
+  // the page opens (not kept)
+  const setOverlays = (on) => {
+    $("graph-float").hidden = !on;
+    $("btn-overlays").setAttribute("aria-pressed", String(on));
+  };
+  localStorage.removeItem("webdft.overlays");
+  setOverlays(true);
+  $("btn-overlays").addEventListener("click", () => setOverlays($("graph-float").hidden));
+  $("btn-graph-panel").addEventListener("click", () => {
+    localStorage.setItem("webdft.graphPanelOpen", $("graph-panel-body").hidden ? "1" : "0");
+    renderColorLegend();
+  });
+  $("btn-legend").addEventListener("click", () => {
+    localStorage.setItem("webdft.legendOpen", $("color-legend-list").hidden ? "1" : "0");
+    renderColorLegend();
+  });
+  $("opt-links").addEventListener("change", (e) => state.graph && state.graph.setConfigPartial({ renderLinks: e.target.checked }));
+  $("opt-fps").addEventListener("change", syncFpsMonitor);
+  document.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => {
+    state.colorMode = b.dataset.color;
+    renderChips();
+    renderColorLegend();
+    document.querySelectorAll("[data-color]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    if (!state.graph) return;
+    state.graph.setPointColors(pointColors());
+    state.graph.render();
+    renderLegend();
+  }));
+  document.querySelectorAll("[data-theme-choice]").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.themeChoice === document.documentElement.dataset.theme));
+    b.addEventListener("click", () => applyTheme(b.dataset.themeChoice));
+  });
+  bindSettings();
+  $("types").addEventListener("change", (e) => {
+    const box = e.target.closest("input");
+    if (!box || !state.s) return;
+    if (box.checked) state.shownTypes.add(box.value); else state.shownTypes.delete(box.value);
+    applyFilters();
+  });
+  $("nodes").addEventListener("change", (e) => {
+    const box = e.target.closest("input[data-label]");
+    if (!box || !state.s) return;
+    state.labelHidden[Number(box.dataset.label)] = box.checked ? 0 : 1;
+    applyFilters();
+  });
+  $("btn-filters-clear").addEventListener("click", () => clearFilter("all"));
+  // Collapsible sidebar sections: each header opens/closes the panel it controls
+  document.querySelectorAll("#sidebar .section-toggle").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const panel = $(btn.getAttribute("aria-controls"));
+      const open = panel.hidden;
+      panel.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      if (open && panel.id === "time-panel") drawHistogram();   // canvas had no size while closed
+    });
+  });
+  $("filter-chips").addEventListener("click", (e) => {
+    const b2 = e.target.closest("[data-clear]");
+    if (b2) clearFilter(b2.dataset.clear, b2.dataset.value);
+  });
+  bindTime();
+  $("btn-search").addEventListener("click", () => {
+    if (!$("search").disabled) addKeyword($("search").value);
+    $("search").focus();
+  });
+  $("search").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); addKeyword($("search").value); }
+    else if (e.key === "Escape") $("search").value = "";
+  });
+  $("btn-ins-close").addEventListener("click", closeInspector);
+  $("ins-body").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-node]");
+    if (b) select(Number(b.dataset.node), true);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !document.querySelector("dialog[open]") && state.selected != null) closeInspector();
+  });
+}
+
+// ?case=<db>: the case is fixed (graph2web's "Full graph" button opens this page
+// under /overview/ that way); no case picker, the case name is plain text.
+// ---------------------------------------------------------------- settings
+// Gear in the top bar = Settings dialog: Database (connection dialog) and Theme,
+// as graph2web. The password never comes to the browser; a change applies until
+// the server restarts. Inside graph2web (Full graph) the connection is
+// graph2web's own, so a change applies to both.
+
+function hostOf(uri) { return String(uri).replace(/^[a-z+]+:\/\//i, ""); }
+
+async function openSettings() {
+  $("settings-db-sub").textContent = "…";
+  $("settings-dialog").showModal();
+  try {
+    const res = await fetch("api/connection");
+    const c = await res.json();
+    if (!res.ok) throw new Error(c.detail || `HTTP ${res.status}`);
+    state.connection = c;
+    $("settings-db-sub").textContent = `${c.user}@${hostOf(c.uri)}`;
+  } catch (e) {
+    $("settings-db-sub").textContent = "unknown";
+  }
+}
+
+function dbResult(text, kind = "") {
+  $("db-result").textContent = text;
+  $("db-result").className = `db-result ${kind}`;
+}
+
+function openDbDialog() {
+  const c = state.connection || {};
+  $("settings-dialog").close();
+  $("db-uri").value = c.uri || "";
+  $("db-user").value = c.user || "";
+  $("db-pass").value = "";
+  $("db-prefix").textContent = `${c.database_prefix || "sigmadft-"}*`;
+  dbResult("");
+  $("db-dialog").showModal();
+}
+
+async function submitConnection(apply) {
+  const body = { uri: $("db-uri").value, user: $("db-user").value, password: $("db-pass").value || null };
+  const buttons = ["btn-db-test", "btn-db-save"].map($);
+  buttons.forEach((b) => { b.disabled = true; });
+  dbResult(apply ? "Connecting…" : "Testing…");
+  try {
+    const res = await fetch(apply ? "api/connection" : "api/connection/test", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.detail || `HTTP ${res.status}`);
+    const n = out.databases.length;
+    if (!apply) { dbResult(`Connected: ${n} case database${n === 1 ? "" : "s"} found.`, "ok"); return; }
+    $("db-dialog").close();
+    setStatus(`Connected to ${hostOf(body.uri)}: ${n} case database${n === 1 ? "" : "s"}.`);
+    if (LOCKED_CASE) openCase(LOCKED_CASE).catch((e) => { hideLoader(); setStatus(`Could not open ${LOCKED_CASE}: ${e.message}`, true); });
+    else openCasePicker();
+  } catch (e) {
+    dbResult(e.message, "error");
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+function bindSettings() {
+  $("btn-settings").addEventListener("click", openSettings);
+  $("btn-settings-close").addEventListener("click", () => $("settings-dialog").close());
+  $("btn-settings-db").addEventListener("click", openDbDialog);
+  // a click on the Theme box outside its buttons must not press "Light" (label activation)
+  $("theme-row").addEventListener("click", (e) => { if (!e.target.closest("button")) e.preventDefault(); });
+  $("btn-db-cancel").addEventListener("click", () => $("db-dialog").close());
+  $("btn-db-test").addEventListener("click", () => submitConnection(false));
+  $("db-form").addEventListener("submit", (e) => { e.preventDefault(); submitConnection(true); });
+  for (const id of ["settings-dialog", "db-dialog"]) {   // click on the backdrop closes
+    $(id).addEventListener("click", (e) => { if (e.target === $(id)) $(id).close(); });
+  }
+}
+
+const LOCKED_CASE = new URLSearchParams(location.search).get("case");
+
+bind();
+if (LOCKED_CASE) {
+  $("btn-case").disabled = true;
+  $("btn-case").title = "This view shows one case only";
+  document.title = `${LOCKED_CASE}: full graph · SigmaDFT`;
+  openCase(LOCKED_CASE).catch((e) => { hideLoader(); setStatus(`Could not open ${LOCKED_CASE}: ${e.message}`, true); });
+} else {
+  openCasePicker();
+}

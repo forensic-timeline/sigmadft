@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SigmaDFT</title>
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="static/vendor/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="static/app.css">
+  <script>
+    // Saved theme before first paint (default light; falls back to the graph2web choice)
+    document.documentElement.dataset.theme =
+      (localStorage.getItem("webdft.theme") || localStorage.getItem("graph2web.theme")) === "dark" ? "dark" : "light";
+  </script>
+</head>
+<body>
+  <header id="topbar">
+    <button id="btn-sidebar" type="button" class="icon-btn" aria-pressed="true" aria-controls="sidebar"
+            aria-label="Show or hide the sidebar" title="Show or hide the sidebar (time range and filters)">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"
+           stroke-linejoin="round"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.5"/><path d="M6.75 2.25v11.5"/>
+        <path d="M3.4 5h1.7M3.4 7.5h1.7M3.4 10h1.7" stroke-linecap="round"/></svg>
+    </button>
+    <span class="brand">SigmaDFT</span>
+    <span class="muted">Case:</span>
+    <button id="btn-case" type="button" class="case-btn empty" aria-haspopup="dialog" aria-controls="case-dialog">Choose a case…</button>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="btn-layout" type="button" disabled>Run layout</button>
+    <span class="spacer"></span>
+    <span class="search-box" role="search">
+      <input id="search" type="search" disabled placeholder="Search or filter (Enter): IP, user, event, type" aria-label="Filter the graph by keyword (Enter adds it)" title="Nodes whose name or properties contain the keyword, with their linked events and entities. Enter adds the keyword; several keywords must all match." autocomplete="off" spellcheck="false"><button id="btn-search" type="button" class="icon-btn" aria-label="Search" title="Search: add the keyword as a filter"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/></svg></button>
+    </span>
+    <button id="btn-overlays" type="button" class="icon-btn" aria-pressed="true" aria-controls="graph-float"
+            aria-label="Show Graph and Legend" title="Show or hide the Graph and Legend panels"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.5"/><path d="M9.25 2.25v11.5"/><path d="M10.9 5h1.7M10.9 7.5h1.7M10.9 10h1.7" stroke-linecap="round"/></svg></button>
+    <button id="btn-settings" type="button" class="icon-btn" aria-haspopup="dialog" aria-controls="settings-dialog"
+            aria-label="Settings" title="Settings: database, theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M3.58 12.42l1.06-1.06M11.36 4.64l1.06-1.06"/><circle cx="8" cy="8" r="4.5"/></svg></button>
+  </header>
+
+  <div id="filter-bar" role="region" aria-label="Active filters">
+    <span class="filter-bar-title">Filters</span>
+    <ul id="filter-chips" aria-live="polite"></ul>
+    <span id="filter-empty">None active</span>
+    <button id="btn-filters-clear" type="button" title="Remove every active filter" hidden>Clear all</button>
+  </div>
+
+  <aside id="sidebar">
+    <section id="time-section">
+      <h2><button id="btn-time" type="button" class="section-toggle" aria-expanded="true" aria-controls="time-panel"
+                  title="Show or hide the time range filter"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><polyline points="8,4.5 8,8 10.5,9.5"/></svg><span class="nowrap">Time range</span> <span class="muted utc">(UTC)</span><span id="time-total" class="total"></span></button></h2>
+      <div id="time-panel">
+      <p id="time-status" class="hint">No case loaded.</p>
+      <div id="time-body" hidden>
+        <canvas id="hist" width="232" height="72" aria-label="Events over time; drag to choose a range, click a bar to choose it"></canvas>
+        <div class="axis"><span id="hist-lo"></span><span id="hist-hi"></span></div>
+        <div class="row2">
+          <button id="btn-time-zoom" type="button" disabled title="Fit the chart to the chosen range">Zoom to range</button>
+          <button id="btn-time-full" type="button" disabled title="Show the whole time span in the chart">Full span</button>
+        </div>
+        <label class="field">From <input id="time-from" type="text" placeholder="yyyy/mm/dd hh:mm:ss" spellcheck="false" autocomplete="off"></label>
+        <label class="field">To <input id="time-to" type="text" placeholder="yyyy/mm/dd hh:mm:ss" spellcheck="false" autocomplete="off"></label>
+        <div class="row2">
+          <button id="btn-time-apply" type="button">Apply</button>
+          <button id="btn-time-clear" type="button">Clear</button>
+        </div>
+      </div>
+      </div>
+    </section>
+    <section id="view-section">
+      <h2><button id="btn-view" type="button" class="section-toggle" aria-expanded="false" aria-controls="view-panel"
+                  title="Show or hide the node, relationship and display options"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="2,3 14,3 9.5,8.5 9.5,13 6.5,11.5 6.5,8.5"/></svg>Filter view</button></h2>
+      <div id="view-panel" hidden>
+    <div class="subsection">
+      <h3>Nodes</h3>
+      <ul id="nodes" class="legend"><li class="muted">No case loaded.</li></ul>
+    </div>
+    <div class="subsection">
+      <h3>Relationships</h3>
+      <p class="hint">Unchecked types are hidden and left out of the layout.
+        A node keeps at most <span id="link-cap"></span> relationships (hubs).</p>
+      <ul id="types" class="legend"></ul>
+    </div>
+    <div class="subsection">
+      <h3>Display</h3>
+      <div class="opt-row"><span>Node labels</span>
+        <span class="seg" role="group" aria-label="Node labels">
+          <button type="button" data-labels="auto" aria-pressed="true" title="Labels of the most connected nodes that are big enough on screen; zoom in to see more">Auto</button>
+          <button type="button" data-labels="off" aria-pressed="false" title="No labels (hover a node to see its name)">Off</button>
+        </span></div>
+      <label class="check"><input id="opt-links" type="checkbox" checked> Draw relationships</label>
+      <label class="check" title="Shown at the top right of the graph while the layout runs"><input id="opt-fps" type="checkbox" checked> FPS monitor while the layout runs</label>
+    </div>
+      </div>
+    </section>
+  </aside>
+
+  <main id="stage">
+    <div id="graph" aria-label="Graph of the whole case"></div>
+    <div id="labels" aria-hidden="true"></div>
+    <div id="tooltip" role="tooltip" hidden></div>
+    <div id="graph-float">
+    <section id="graph-panel" aria-label="Graph" hidden>
+      <button id="btn-graph-panel" type="button" class="legend-toggle" aria-expanded="true" aria-controls="graph-panel-body"
+              title="Show or hide the graph options"><span class="caret" aria-hidden="true"></span><span>Graph</span><span id="graph-panel-sub" class="total"></span></button>
+      <div id="graph-panel-body">
+      <div class="graph-row"><span id="color-by-label">Color by</span>
+        <span class="seg" role="group" aria-labelledby="color-by-label">
+          <button type="button" data-color="label" aria-pressed="true" title="One color per node label">Label</button>
+          <button type="button" data-color="anomaly" aria-pressed="false" title="Red = anomaly (rule level low and up, or no level), gray = not anomaly">Anomaly</button>
+        </span></div>
+      </div>
+    </section>
+    <section id="color-legend" aria-label="Color legend" hidden>
+      <button id="btn-legend" type="button" class="legend-toggle" aria-expanded="true" aria-controls="color-legend-list"
+              title="Show or hide the color legend"><span class="caret" aria-hidden="true"></span><span id="color-legend-title">Legend</span><span id="color-legend-total" class="total"></span></button>
+      <ul id="color-legend-list" class="legend"></ul>
+    </section>
+    </div>
+    <div id="zoom-controls" role="group" aria-label="Zoom">
+      <button id="btn-zoom-in" type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
+      </button>
+      <button id="btn-zoom-out" type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="3" y1="8" x2="13" y2="8"/></svg>
+      </button>
+      <button id="btn-zoom-fit" type="button" class="icon-btn" aria-label="Fit the graph" title="Fit the graph">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg>
+      </button>
+      <button id="btn-rotate" type="button" class="icon-btn" aria-label="Rotate graph" aria-expanded="false" aria-controls="rotate-panel"
+              title="Rotate the graph"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 6.2A5.25 5.25 0 1 1 3 9.5"/><polyline points="2.75,2.75 2.75,6.5 6.5,6.5"/></svg></button>
+    </div>
+    <div id="rotate-panel" role="group" aria-label="Rotation" hidden>
+      <label for="rotate-angle">Rotate</label>
+      <input id="rotate-angle" type="range" min="-180" max="180" step="1" value="0">
+      <output id="rotate-angle-val" for="rotate-angle">0°</output>
+      <button id="btn-rotate-reset" type="button" title="Back to 0°" disabled>Reset</button>
+    </div>
+    <div id="loader" role="status" hidden>
+      <div id="loader-text"></div>
+      <div class="bar"><div id="loader-bar"></div></div>
+    </div>
+  </main>
+
+  <aside id="inspector" hidden aria-labelledby="ins-title">
+    <header>
+      <h2 id="ins-title"></h2>
+      <button id="btn-ins-close" type="button" class="icon-btn" aria-label="Close" title="Close (Esc)">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg>
+      </button>
+    </header>
+    <div id="ins-body"></div>
+  </aside>
+
+  <footer id="statusbar">
+    <span id="status">Choose a case to start.</span>
+    <span id="counts"></span>
+  </footer>
+
+  <dialog id="case-dialog" aria-labelledby="case-dialog-title">
+    <form method="dialog">
+      <h2 id="case-dialog-title">Choose a case</h2>
+      <div id="case-list" class="case-list"></div>
+      <div class="dialog-actions">
+        <button type="button" id="btn-case-cancel">Cancel</button>
+        <button type="button" id="btn-case-open" class="primary" disabled>Open case</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+    <div class="settings">
+      <label class="setting-item">
+        <button id="btn-settings-db" type="button" class="menu-item" aria-haspopup="dialog" aria-controls="db-dialog">
+          <span class="menu-name">Database</span><span id="settings-db-sub" class="menu-sub"></span><span class="caret" aria-hidden="true"></span>
+        </button>
+      </label>
+      <label class="setting-item menu-row" id="theme-row">
+        <span class="menu-name" id="theme-label">Theme</span>
+        <span class="seg" role="group" aria-labelledby="theme-label">
+          <button type="button" data-theme-choice="light">Light</button>
+          <button type="button" data-theme-choice="dark">Dark</button>
+        </span>
+      </label>
+    </div>
+    <div class="dialog-actions">
+      <button id="btn-settings-close" type="button" class="primary">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="db-dialog" aria-labelledby="db-dialog-title">
+    <form id="db-form" novalidate>
+      <h2 id="db-dialog-title">Database connection</h2>
+      <p class="hint">Neo4j server used by this app. It only reads, and only databases named
+        <code id="db-prefix">sigmadft-*</code> are listed. A change lasts until the server restarts.</p>
+      <label>URI<input id="db-uri" type="text" required autocomplete="off" spellcheck="false" placeholder="bolt://127.0.0.1:7687"></label>
+      <label>Username<input id="db-user" type="text" required autocomplete="username" spellcheck="false"></label>
+      <label>Password<input id="db-pass" type="password" autocomplete="current-password" placeholder="Leave empty to keep the current password"></label>
+      <p id="db-result" class="db-result" role="status"></p>
+      <div class="dialog-actions">
+        <button id="btn-db-test" type="button">Test connection</button>
+        <span class="spacer"></span>
+        <button id="btn-db-cancel" type="button">Cancel</button>
+        <button id="btn-db-save" type="submit" class="primary">Save and reconnect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="static/vendor/cosmos/cosmos.gl-3.6.1.min.js"></script>
+  <script src="static/filters.js"></script>
+  <script src="static/app.js"></script>
+</body>
+</html>

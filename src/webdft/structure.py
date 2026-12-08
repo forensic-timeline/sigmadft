@@ -1,0 +1,377 @@
+# src/webdft/structure.py
+
+"""Compact structure of a whole case graph, for an overview of every node.
+
+/api/graph sends every property of every node (ait-v2-wheeler: 875k nodes,
+2.65M relationships, ±1.1 GB of JSON). The overview needs only the shape: per
+node its main label and a few flags, per relationship its two ends and type.
+That is sent as one little-endian binary (wheeler: ±26 MB), built from Neo4j
+once and cached on disk until the case changes.
+
+Binary layout (version 1):
+    0   4 bytes   magic b"SDGS"
+    4   uint32    format version (1)
+    8   uint32    L = length of the metadata JSON in bytes (padded with spaces
+                  so that the arrays below start on a 4-byte boundary)
+    12  L bytes   metadata JSON (UTF-8): database, nodes (n), edges (m),
+                  labels (label names; node_label indexes this list),
+                  rel_types (edge_type indexes this list), label_counts,
+                  rel_counts, flags (bit meaning), stamp, built_at, build_seconds
+    then          uint8  node_label[n]
+                  uint8  node_flags[n]   bit 0 :Detected, bit 1 anomaly,
+                                         bit 2 unrecognized (sigmadft type)
+                  zero padding to a multiple of 4
+                  uint32 edge_source[m]  node index (position in the node arrays)
+                  uint32 edge_target[m]
+                  uint8  edge_type[m]
+
+Node order = the order of the Neo4j node query; the Neo4j internal id of each
+node index is kept next to the cache (<file>.ids, int64[n]) so that a later
+drill-down can load the selected nodes, but it is not sent to the browser.
+Main label = the first of LABEL_ORDER the node has (as primaryLabel in app.js);
+anomaly = same rule as isAnomaly in app.js / pipeline.event_level.
+
+Cache: one file per database in results/.graph-structure/, valid while the
+case stamp is unchanged (:Case imported_at, detected_at, reconstructed_at, plus
+the node and relationship counts, which also covers databases without :Case).
+"""
+
+import json
+import os
+import struct
+import threading
+import time
+from array import array
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+from neo4j import NotificationDisabledClassification, READ_ACCESS
+
+from sigmadft.pipeline import RULE_LEVELS, UNRECOGNIZED, event_level
+
+MAGIC = b"SDGS"
+VERSION = 1
+# Same order as LABEL_ORDER in graph2web/static/app.js (main label of a node)
+LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
+               "User", "Page", "UserAgent", "Service", "LogFile", "Event"]
+FLAG_DETECTED, FLAG_ANOMALY, FLAG_UNRECOGNIZED = 1, 2, 4
+_NOT_ANOMALY = ("informational",)
+
+_locks: Dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _lock(db: str) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(db, threading.Lock())
+
+
+def cache_dir(results_dir: Path) -> Path:
+    return results_dir / ".graph-structure"
+
+
+def cache_path(results_dir: Path, db: str) -> Path:
+    return cache_dir(results_dir) / f"{db}.bin"
+
+
+def remove_cache(results_dir: Path, db: str) -> None:
+    from webdft import search   # the search index belongs to the structure too
+    search.remove_files(results_dir, db)
+    for path in (cache_path(results_dir, db), Path(str(cache_path(results_dir, db)) + ".ids"),
+                 times_path(results_dir, db)):
+        try:
+            path.unlink()
+        except OSError:          # missing, or still open in another process
+            pass
+
+
+def _session(driver, db: str):
+    # id() is deprecated in Cypher 25 but still the cheapest node key to send
+    # (an int instead of an elementId string): silence that notification only
+    return driver.session(database=db, default_access_mode=READ_ACCESS,
+                          notifications_disabled_classifications=[
+                              NotificationDisabledClassification.DEPRECATION])
+
+
+read_session = _session   # public name, used by webdft.app for id() lookups
+
+
+_ids_cache: Dict[str, Tuple[float, int, array]] = {}
+
+
+def node_ids(results_dir: Path, db: str) -> Optional[array]:
+    """Neo4j internal id of each node index of the cached structure of `db`
+    (None if there is no cache yet). Kept in memory per file mtime + size."""
+    path = Path(str(cache_path(results_dir, db)) + ".ids")
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    hit = _ids_cache.get(db)
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        return hit[2]
+    ids = array("q")
+    with open(path, "rb") as f:
+        ids.frombytes(f.read())
+    if array("q", [1]).tobytes()[0] != 1:
+        ids.byteswap()
+    _ids_cache[db] = (st.st_mtime, st.st_size, ids)
+    return ids
+
+
+def case_stamp(session) -> Dict[str, Any]:
+    case = session.run("MATCH (c:Case) RETURN properties(c) AS p LIMIT 1").single()
+    props = dict(case["p"]) if case else {}
+    nodes = session.run("MATCH (n) WHERE NOT n:Case RETURN count(n) AS c").single()["c"]
+    rels = session.run("MATCH ()-[r]->() RETURN count(r) AS c").single()["c"]
+    return {"imported_at": props.get("imported_at"), "detected_at": props.get("detected_at"),
+            "reconstructed_at": props.get("reconstructed_at"), "nodes": nodes, "relationships": rels}
+
+
+def _main_label(labels) -> str:
+    for label in LABEL_ORDER:
+        if label in labels:
+            return label
+    return sorted(labels)[0] if labels else "Node"
+
+
+def _flags(labels, sig_type, sig_cand, hle_type, hle_cand, level_cache: Dict) -> int:
+    flags = FLAG_DETECTED if "Detected" in labels else 0
+    if "Event" in labels:
+        typ, cand = sig_type, sig_cand
+    elif "HighLevelEvent" in labels:
+        typ, cand = hle_type, hle_cand
+    else:
+        return flags
+    if typ == UNRECOGNIZED:
+        flags |= FLAG_UNRECOGNIZED
+    if not typ or typ in ("-", UNRECOGNIZED):
+        return flags
+    key = (typ, cand)
+    anomaly = level_cache.get(key)
+    if anomaly is None:
+        parsed = cand
+        if isinstance(parsed, str):
+            try:
+                parsed = json.loads(parsed)
+            except ValueError:
+                parsed = None
+        level = event_level({"type": typ, "type_candidate": parsed})
+        anomaly = level not in _NOT_ANOMALY and level != UNRECOGNIZED
+        level_cache[key] = anomaly
+    return flags | (FLAG_ANOMALY if anomaly else 0)
+
+
+def build(driver, db: str, stamp: Dict[str, Any], log=None) -> Tuple[bytes, array]:
+    """Read the structure of `db` from Neo4j: (binary, node internal ids).
+
+    Few, large records instead of one per node or relationship: the driver
+    spends most time per record (wheeler relationships: 56 s as 2.65M rows,
+    8 s as one list per type). Node ids come grouped per label combination,
+    the flags per distinct (type, rule candidates, :Detected), which are few."""
+    started = time.time()
+    labels: list = []
+    label_index: Dict[str, int] = {}
+    node_label = bytearray()
+    node_ids = array("q")
+    label_counts: Dict[str, int] = {}
+    with _session(driver, db) as s:
+        for labs, ids in s.run("MATCH (n) WHERE NOT n:Case RETURN labels(n), collect(id(n))"):
+            main = _main_label(labs)
+            li = label_index.get(main)
+            if li is None:
+                li = label_index[main] = len(labels)
+                labels.append(main)
+            node_ids.extend(ids)
+            node_label.extend(bytes([li]) * len(ids))
+            label_counts[main] = label_counts.get(main, 0) + len(ids)
+        index_of = {nid: i for i, nid in enumerate(node_ids)}
+        node_flags = bytearray(len(node_ids))
+        level_cache: Dict = {}
+        for query in (
+                "MATCH (n:Event) RETURN labels(n) AS l, n.sigmadft_type AS st, "
+                "n.sigmadft_type_candidate AS sc, null AS ht, null AS hc, collect(id(n)) AS ids",
+                "MATCH (n:HighLevelEvent) WHERE NOT n:Event RETURN labels(n) AS l, null AS st, "
+                "null AS sc, n.type AS ht, n.type_candidate AS hc, collect(id(n)) AS ids",
+                "MATCH (n:Detected) WHERE NOT n:Event AND NOT n:HighLevelEvent RETURN labels(n) AS l, "
+                "null AS st, null AS sc, null AS ht, null AS hc, collect(id(n)) AS ids"):
+            for labs, sig_type, sig_cand, hle_type, hle_cand, ids in s.run(query):
+                flags = _flags(labs, sig_type, sig_cand, hle_type, hle_cand, level_cache)
+                if flags:
+                    for nid in ids:
+                        node_flags[index_of[nid]] = flags
+        if log:
+            log(f"nodes {len(node_ids)} in {time.time() - started:.1f} s")
+        t_rel = time.time()
+        rel_types: list = []
+        src, dst = array("I"), array("I")
+        edge_type = bytearray()
+        rel_counts: Dict[str, int] = {}
+        types = [r[0] for r in s.run("MATCH ()-[r]->() RETURN DISTINCT type(r) ORDER BY type(r)")]
+        for typ in types:
+            record = s.run(f"MATCH (a)-[:{_quote(typ)}]->(b) WHERE NOT a:Case AND NOT b:Case "
+                           "RETURN collect(id(a)), collect(id(b))").single()
+            starts, ends = record[0], record[1]
+            if not starts:
+                continue
+            ti = len(rel_types)
+            rel_types.append(typ)
+            src.extend(index_of[a] for a in starts)
+            dst.extend(index_of[b] for b in ends)
+            edge_type.extend(bytes([ti]) * len(starts))
+            rel_counts[typ] = len(starts)
+        if log:
+            log(f"relationships {len(src)} in {time.time() - t_rel:.1f} s")
+    if len(labels) > 255 or len(rel_types) > 255:
+        raise ValueError("More than 255 node labels or relationship types")
+    meta = {
+        "version": VERSION, "database": db, "nodes": len(node_ids), "edges": len(src),
+        "labels": labels, "rel_types": rel_types,
+        "label_counts": label_counts, "rel_counts": rel_counts,
+        "flags": {"detected": FLAG_DETECTED, "anomaly": FLAG_ANOMALY, "unrecognized": FLAG_UNRECOGNIZED},
+        "stamp": stamp,
+        "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "build_seconds": round(time.time() - started, 1),
+    }
+    return _pack(meta, node_label, node_flags, src, dst, edge_type), node_ids
+
+
+def _quote(name: str) -> str:
+    return "`" + name.replace("`", "``") + "`"
+
+
+def _pack(meta, node_label, node_flags, src, dst, edge_type) -> bytes:
+    meta_bytes = json.dumps(meta, ensure_ascii=False).encode("utf-8")
+    meta_bytes += b" " * (-(12 + len(meta_bytes)) % 4)
+    for arr in (src, dst):
+        if arr.itemsize != 4:
+            raise RuntimeError("uint32 array of unexpected size")
+    little = array("I", [1]).tobytes()[0] == 1
+    if not little:
+        src.byteswap()
+        dst.byteswap()
+    n = len(node_label)
+    parts = [MAGIC, struct.pack("<II", VERSION, len(meta_bytes)), meta_bytes,
+             bytes(node_label), bytes(node_flags), b"\0" * (-(2 * n) % 4),
+             src.tobytes(), dst.tobytes(), bytes(edge_type)]
+    return b"".join(parts)
+
+
+def read_meta(path: Path) -> Optional[Dict[str, Any]]:
+    """Metadata of a cache file (None if missing or unreadable)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+            if len(head) < 12 or head[:4] != MAGIC:
+                return None
+            version, length = struct.unpack("<II", head[4:])
+            if version != VERSION:
+                return None
+            return json.loads(f.read(length).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+# ----------------------------------------------------------------------
+# Times per node (time filter, histogram), a separate cache file
+#
+# Layout: b"SDGT", uint32 version (1), uint32 L, L bytes metadata JSON
+# ({"built_at": <structure built_at>, "events": k, "hles": h}) padded with
+# spaces to a multiple of 8, then float64 t_min[n], float64 t_max[n]: seconds
+# since 1970 UTC, NaN = no time. Event: t_min = t_max = timestamp; HLE:
+# timestamp_min / timestamp_max; other nodes NaN.
+# ----------------------------------------------------------------------
+
+TIMES_MAGIC = b"SDGT"
+TIMES_VERSION = 1
+
+
+def times_path(results_dir: Path, db: str) -> Path:
+    return cache_dir(results_dir) / f"{db}.times"
+
+
+def _times_meta(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+            if len(head) < 12 or head[:4] != TIMES_MAGIC:
+                return None
+            version, length = struct.unpack("<II", head[4:])
+            if version != TIMES_VERSION:
+                return None
+            return json.loads(f.read(length).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def get_times(driver, db: str, results_dir: Path) -> Tuple[Path, bool]:
+    """Path of the times file that belongs to the cached structure of `db`
+    (built if missing or made for another structure) and whether it was cached.
+    The structure must exist: call get() first."""
+    meta = read_meta(cache_path(results_dir, db))
+    ids = node_ids(results_dir, db)
+    if not meta or ids is None:
+        raise FileNotFoundError("No structure for this case yet")
+    path = times_path(results_dir, db)
+    with _lock(db):
+        tm = _times_meta(path)
+        if tm and tm.get("built_at") == meta["built_at"]:
+            return path, True
+        n = len(ids)
+        index_of = {nid: i for i, nid in enumerate(ids)}
+        t_min = array("d", [float("nan")]) * n
+        t_max = array("d", [float("nan")]) * n
+        events = hles = 0
+        with _session(driver, db) as s:
+            rec = s.run("MATCH (n:Event) WHERE n.timestamp IS NOT NULL "
+                        "RETURN collect(id(n)) AS ids, collect(n.timestamp.epochMillis) AS t").single()
+            for nid, ms in zip(rec["ids"], rec["t"]):
+                i = index_of.get(nid)
+                if i is not None:
+                    t_min[i] = t_max[i] = ms / 1000.0
+                    events += 1
+            rec = s.run("MATCH (n:HighLevelEvent) WHERE n.timestamp_min IS NOT NULL AND n.timestamp_max IS NOT NULL "
+                        "RETURN collect(id(n)) AS ids, collect(n.timestamp_min.epochMillis) AS a, "
+                        "collect(n.timestamp_max.epochMillis) AS b").single()
+            for nid, a, b in zip(rec["ids"], rec["a"], rec["b"]):
+                i = index_of.get(nid)
+                if i is not None:
+                    t_min[i], t_max[i] = a / 1000.0, b / 1000.0
+                    hles += 1
+        head = json.dumps({"built_at": meta["built_at"], "events": events, "hles": hles}).encode("utf-8")
+        head += b" " * (-(12 + len(head)) % 8)
+        if array("d", [1.0]).tobytes() != struct.pack("<d", 1.0):
+            t_min.byteswap()
+            t_max.byteswap()
+        tmp = Path(str(path) + ".part")
+        with open(tmp, "wb") as f:
+            f.write(TIMES_MAGIC + struct.pack("<II", TIMES_VERSION, len(head)) + head)
+            f.write(t_min.tobytes())
+            f.write(t_max.tobytes())
+        os.replace(tmp, path)
+        return path, False
+
+
+def get(driver, db: str, results_dir: Path, log=None) -> Tuple[Path, Dict[str, Any], bool]:
+    """Path of the up-to-date structure file of `db` (built if missing or stale),
+    its metadata, and whether it came from the cache."""
+    path = cache_path(results_dir, db)
+    with _lock(db):
+        with _session(driver, db) as s:
+            stamp = case_stamp(s)
+        meta = read_meta(path)
+        if meta and meta.get("stamp") == stamp:
+            return path, meta, True
+        data, built_ids = build(driver, db, stamp, log)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # ids first, then the structure: a new built_at never pairs with old ids
+        ids_path = Path(str(path) + ".ids")
+        ids_tmp = Path(str(path) + ".ids.part")
+        with open(ids_tmp, "wb") as f:
+            built_ids.tofile(f)
+        os.replace(ids_tmp, ids_path)
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+        return path, read_meta(path), False
