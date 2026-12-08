@@ -169,7 +169,9 @@ function buildLinks() {
   s.meta.rel_types.forEach((t, i) => {
     keep[i] = state.shownTypes.has(t) || (state.view === "hles" && t === "FOLLOWED_BY") ? 1 : 0;
   });
-  const shown = (i) => keep[s.type[i]] && (!vis || (vis[s.src[i]] && vis[s.dst[i]]));
+  const pathEdges = state.view === "path" ? pathS.edgeMask : null;
+  const shown = pathEdges ? (i) => pathEdges[i] && (!vis || (vis[s.src[i]] && vis[s.dst[i]]))
+    : (i) => keep[s.type[i]] && (!vis || (vis[s.src[i]] && vis[s.dst[i]]));
   const deg = new Uint32Array(s.n);
   for (let i = 0; i < s.m; i++) if (shown(i)) { deg[s.src[i]]++; deg[s.dst[i]]++; }
   const seen = new Uint32Array(s.n);
@@ -620,12 +622,16 @@ function applyFiltersNow() {
   const s = state.s, g = state.graph;
   if (!s || !g) return;
   const prev = state.visible;
-  const chain = state.view === "hles";
-  const anyNode = chain || !!state.range || !!state.kwMatch || state.labelHidden.some(Boolean);
+  const chain = state.view === "hles", onPath = state.view === "path" && pathS.nodeMask;
+  const anyNode = chain || onPath || !!state.range || !!state.kwMatch || state.labelHidden.some(Boolean);
   const vis = anyNode ? GraphFilters.visible(filterGraph(), state.labelHidden, state.range, state.kwMatch) : null;
   if (chain) {             // high-level event chain: only HighLevelEvent nodes
     const kind = state.times.kind;
     for (let i = 0; i < s.n; i++) if (kind[i] !== GraphFilters.KIND_HLE) vis[i] = 0;
+  }
+  if (onPath) {            // event path: only the nodes of the listed paths
+    const mask = pathS.nodeMask;
+    for (let i = 0; i < s.n; i++) if (!mask[i]) vis[i] = 0;
   }
   let changed = !prev !== !vis;
   if (!changed && vis) for (let i = 0; i < s.n; i++) if (prev[i] !== vis[i]) { changed = true; break; }
@@ -1036,6 +1042,7 @@ function analysisOpen() { return $("btn-analysis").getAttribute("aria-expanded")
 function toggleAnalysis(open = !analysisOpen()) {
   $("btn-analysis").setAttribute("aria-expanded", String(open));
   $("analysis-panel").hidden = !open;
+  if (!open) hideHelp(true);
   if (open) loadCaseInfo();
 }
 
@@ -1091,6 +1098,9 @@ function renderAnalysis(error = "") {
   } else status = "Match every log line against the SigmaDFT rules. Lines no rule matches become \u201cunrecognized\u201d.";
   $("detect-status").textContent = status;
   renderReconstruct(detected, busy);
+  renderProfileStep();
+  renderCentStep();
+  renderPathStep();
 }
 
 // Event counts per level of the whole case (once per case + detection)
@@ -1167,6 +1177,11 @@ async function setView(view) {
 }
 
 function renderViewBanner() {
+  if (state.view === "path") {
+    $("view-banner").hidden = false;
+    $("view-banner-text").textContent = pathBannerText();
+    return;
+  }
   const on = state.view === "hles";
   $("view-banner").hidden = !on;
   if (!on) return;
@@ -1258,6 +1273,61 @@ async function runDetect() {
   }
 }
 
+// ---- "?" help of each analysis: shown on hover / focus, kept open by a click
+const ANALYSIS_HELP = {
+  detect: ["Anomaly detection", "Analysis to detect anomalous events."],
+  path: ["Event path", "Analysis of the shortest paths that connect two nodes through events."],
+  centrality: ["Centrality ranking", "Analysis to rank the most important nodes by their position in the graph."],
+  profile: ["Actor profile", "Analysis of what each IP address and user did in the case."],
+  reconstruct: ["Event reconstruction",
+    "Analysis of the main sequence of events, built by aggregating low-level events that share the same anomaly type."],
+};
+
+function showHelp(btn) {
+  const tip = $("help-tip"), h = ANALYSIS_HELP[btn.dataset.help];
+  if (!h) return;
+  tip.innerHTML = `<strong>${esc(h[0])}</strong>` + h.slice(1).map((t) => `<p>${t}</p>`).join("");
+  tip.hidden = false;
+  const r = btn.getBoundingClientRect(), w = tip.offsetWidth, hgt = tip.offsetHeight;
+  let x = r.right + 8, y = r.top - 6;                       // right of the "?", else left of it
+  if (x + w > innerWidth - 8) x = Math.max(8, r.left - w - 8);
+  if (y + hgt > innerHeight - 8) y = Math.max(8, innerHeight - hgt - 8);
+  tip.style.left = `${x}px`;
+  tip.style.top = `${y}px`;
+  state.helpFor = btn;
+}
+
+function hideHelp(force = false) {
+  const btn = state.helpFor;
+  if (!btn || (!force && btn.getAttribute("aria-expanded") === "true")) return;
+  btn.setAttribute("aria-expanded", "false");
+  $("help-tip").hidden = true;
+  state.helpFor = null;
+}
+
+function bindHelp() {
+  for (const b of document.querySelectorAll(".help-btn")) {
+    b.setAttribute("aria-expanded", "false");
+    b.addEventListener("mouseenter", () => { if (!state.helpFor || state.helpFor === b) showHelp(b); });
+    b.addEventListener("mouseleave", () => hideHelp());
+    b.addEventListener("focus", () => showHelp(b));
+    b.addEventListener("blur", () => hideHelp(true));
+    b.addEventListener("click", (e) => {            // click keeps it open (touch, reading)
+      e.stopPropagation();
+      const open = b.getAttribute("aria-expanded") === "true";
+      if (state.helpFor && state.helpFor !== b) hideHelp(true);
+      if (open) { hideHelp(true); return; }
+      showHelp(b);
+      b.setAttribute("aria-expanded", "true");
+    });
+  }
+  document.addEventListener("pointerdown", (e) => { if (state.helpFor && !e.target.closest(".help-btn, #help-tip")) hideHelp(true); }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.helpFor) { hideHelp(true); e.stopPropagation(); }   // first Esc: only the help
+  }, true);
+  $("analysis-panel").addEventListener("scroll", () => hideHelp(true));
+}
+
 function bindAnalysis() {
   $("btn-analysis").addEventListener("click", () => toggleAnalysis());
   for (const b of document.querySelectorAll("#analysis-panel .step-toggle")) b.addEventListener("click", () => {
@@ -1267,6 +1337,7 @@ function bindAnalysis() {
   });
   $("btn-detect").addEventListener("click", runDetect);
   $("btn-reconstruct").addEventListener("click", runReconstruct);
+  $("btn-profile").addEventListener("click", showActorProfiles);
   $("btn-hle-show").addEventListener("click", () => {
     if (state.view === "hles") { setView(null); renderAnalysis(); return; }   // pressed = back to the full graph
     toggleAnalysis(false);
@@ -1286,7 +1357,7 @@ function bindAnalysis() {
   $("lv-all").addEventListener("click", () => { analysis.checked = new Set(HLE_LEVELS.map(([k]) => k)); renderAnalysis(); });
   $("lv-anomalies").addEventListener("click", () => { analysis.checked = new Set(ANOMALY_LEVELS); renderAnalysis(); });
   document.addEventListener("pointerdown", (e) => {
-    if (analysisOpen() && !$("analysis-float").contains(e.target) && !e.target.closest("dialog")) toggleAnalysis(false);
+    if (analysisOpen() && !$("analysis-float").contains(e.target) && !e.target.closest("dialog, #help-tip")) toggleAnalysis(false);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && analysisOpen() && !document.querySelector("dialog[open]")) toggleAnalysis(false);
@@ -1374,11 +1445,19 @@ function hleTabShown() {
 function renderTimelineCount() {
   const ready = !!(state.s && state.times), tl = state.tl;
   if (tl.tab === "hles" && !hleTabShown()) tl.tab = "events";
+  if (tl.tab === "actors" && !profileShown()) tl.tab = "events";
+  if (tl.tab === "cent" && !centTabShown()) tl.tab = "events";
+  $("tl-tab-cent").hidden = !centTabShown();
+  const cc = ready && centTabShown() ? centCounts() : null;
+  $("tl-count-c").textContent = cc ? countText(cc) : "";
   $("tl-tab-hles").hidden = !hleTabShown();
+  $("tl-tab-actors").hidden = !profileShown();
+  $("tl-count-a").textContent = ready && profileShown() ? countText(actorCounts()) : "";
   $("tl-count").textContent = ready ? countText(eventCounts("events")) : "";
   $("tl-count-h").textContent = ready && hleTabShown() ? countText(eventCounts("hles")) : "";
   for (const b of document.querySelectorAll("#tl-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tl.tab));
-  $("btn-tl-export").disabled = !ready || !eventCounts().all;
+  $("btn-tl-export").disabled = !ready || !(tl.tab === "cent" ? !!centResult() && !cent.busy
+    : tl.tab === "actors" ? actorCounts().all : eventCounts().all);
 }
 
 // Open the drawer on a tab (the HLE tab is shown again if it was closed)
@@ -1393,6 +1472,7 @@ function showTimelineTab(tab) {
 // Filters changed (or a case/times loaded): new order, page kept if it still exists
 function timelineChanged() {
   state.tl.order = null;
+  cent.rows = null;
   renderTimelineCount();
   if (timelineOpen()) renderTimeline(true);
 }
@@ -1417,6 +1497,17 @@ async function renderTimeline(reorder = false) {
   const tl = state.tl;
   renderTimelineCount();
   if (!timelineOpen()) return;
+  $("cent-bar").hidden = tl.tab !== "cent";
+  if (tl.tab === "cent") {
+    if (!state.s) { tlMessage("No case loaded."); return; }
+    renderCentTable(reorder);
+    return;
+  }
+  if (tl.tab === "actors") {
+    if (!state.s) { tlMessage("No case loaded."); return; }
+    renderActorTable(reorder);
+    return;
+  }
   $("tl-headrow").innerHTML = tlColumns().map(([name]) => `<th scope="col">${esc(name)}</th>`).join("");
   if (!state.s) { tlMessage("No case loaded."); return; }
   if (!state.times) { tlMessage("Loading the event times…"); return; }
@@ -1462,6 +1553,27 @@ function drawTimelineRows(part) {
 function timelineFollow(i) {
   const tl = state.tl;
   for (const tr of $("tl-rows").querySelectorAll("tr.sel")) tr.classList.remove("sel");
+  if (timelineOpen() && i != null && tl.tab === "cent" && centResult()) {
+    const r = centResult(), pos = r.pos[i] >= 0 ? centRows().indexOf(r.pos[i]) : -1;
+    if (pos < 0) return;
+    const page = Math.floor(pos / TL_PAGE);
+    if (page !== tl.page) { tl.page = page; renderCentTable(false).then(() => timelineFollow(i)); return; }
+    const tr = $("tl-rows").querySelector(`tr[data-i="${i}"]`);
+    if (tr) { tr.classList.add("sel"); tr.scrollIntoView({ block: "nearest" }); }
+    return;
+  }
+  if (timelineOpen() && i != null && tl.tab === "actors" && actors.rows) {
+    const pos = actors.rows.findIndex((r) => r.i === i);
+    if (pos < 0) return;
+    const page = Math.floor(pos / TL_PAGE);
+    const show = () => {
+      const tr = $("tl-rows").querySelector(`tr[data-i="${i}"]`);
+      if (tr) { tr.classList.add("sel"); tr.scrollIntoView({ block: "nearest" }); }
+    };
+    if (page !== tl.page) { tl.page = page; renderActorTable(false); }
+    show();
+    return;
+  }
   if (!timelineOpen() || i == null || !state.times || state.times.kind[i] !== TL_TABS[tl.tab]) return;
   if (!tl.order) tl.order = timelineOrder();
   const pos = tl.order.indexOf(i);
@@ -1479,7 +1591,11 @@ const xt = { scope: "current", format: localStorage.getItem("webdft.timelineForm
 const BIG_EXPORT = 100000;
 
 function renderExportDialog() {
-  const { all, shown } = eventCounts();
+  const people = state.tl.tab === "actors", ranking = state.tl.tab === "cent";
+  const cr = ranking ? centResult() : null;
+  const { all, shown } = ranking ? { all: cr ? cr.nodes : 0, shown: cr ? centRows().length : 0 }
+    : people ? actorCounts() : eventCounts();
+  $("xt-hint").hidden = people || ranking;
   for (const b of document.querySelectorAll("[data-xt-scope]")) {
     b.setAttribute("aria-pressed", String(b.dataset.xtScope === xt.scope));
     b.textContent = `${b.dataset.xtScope === "current" ? "Current list" : "Full list"} (${fmt(b.dataset.xtScope === "current" ? shown : all)})`;
@@ -1488,14 +1604,21 @@ function renderExportDialog() {
   const rows = xt.scope === "current" ? shown : all;
   const detected = state.times && state.times.order === "output";
   const hles = state.tl.tab === "hles";
-  $("tl-export-title").textContent = hles ? "Export high-level events" : "Export timeline";
-  const lines = [hles
+  $("tl-export-title").textContent = ranking ? "Export centrality" : people ? "Export actor profiles"
+    : hles ? "Export high-level events" : "Export timeline";
+  const lines = [ranking
+    ? (xt.scope === "current" ? "The rows of the Centrality tab (shown nodes of the chosen kind), in this order, raw and normalized values."
+      : "Every node of the last run, ranked by betweenness, raw and normalized values.")
+    : people
+    ? (xt.scope === "current" ? "The IP addresses and users shown in the graph, as in the Actors tab."
+      : "Every IP address and user of the case, without filters.")
+    : hles
     ? (xt.scope === "current" ? "The high-level events shown in the graph and the timeline (all filters)."
       : "Every high-level event of the case: the SigmaDFT grouped output file as it is.")
     : xt.scope === "current"
     ? "The events shown in the graph and the timeline (all filters), in timeline order."
     : detected ? "Every event of the case: the SigmaDFT detection output file as it is." : "Every event of the case (not detected yet: analysis fields are \u201c-\u201d)."];
-  if (rows > BIG_EXPORT) lines.push(`${fmt(rows)} rows: about ${Math.round(rows * (xt.format === "json" ? 0.95 : 0.65) / 1000)} MB; the file is written while it downloads.`);
+  if (rows > BIG_EXPORT && !people && !ranking) lines.push(`${fmt(rows)} rows: about ${Math.round(rows * (xt.format === "json" ? 0.95 : 0.65) / 1000)} MB; the file is written while it downloads.`);
   $("xt-sub").textContent = lines.join(" ");
   $("btn-xt-download").disabled = !rows;
 }
@@ -1509,6 +1632,8 @@ function openExportDialog() {
 }
 
 async function downloadTimeline() {
+  if (state.tl.tab === "actors") { downloadActors(); return; }
+  if (state.tl.tab === "cent") { downloadCentrality(); return; }
   const db = state.db;
   const btn = $("btn-xt-download");
   const body = { db, scope: xt.scope, format: xt.format, kind: state.tl.tab, ids: [] };
@@ -1546,6 +1671,7 @@ function bindTimeline() {
     if (timelineOpen() && state.tl.tab === b.dataset.tab) setTimelineOpen(false);   // as graph2web: the open tab closes the drawer
     else showTimelineTab(b.dataset.tab);
   });
+  $("btn-tl-close-a").addEventListener("click", closeActorTab);
   $("btn-tl-close-h").addEventListener("click", () => {
     const tl = state.tl;
     tl.hClosed = true;
@@ -1569,6 +1695,822 @@ function bindTimeline() {
   $("btn-xt-cancel").addEventListener("click", () => $("tl-export-dialog").close());
   $("btn-xt-download").addEventListener("click", downloadTimeline);
   $("tl-export-dialog").addEventListener("click", (e) => { if (e.target === $("tl-export-dialog")) $("tl-export-dialog").close(); });
+}
+
+// ---------------------------------------------------------------- actor profile
+// Analysis "Actor profile" (as graph2web): what each IP address and user did,
+// from the shown graph (all filters). Actor = IP via REQUEST / CONNECT, user via
+// PERFORMED (as timeline2graphdft); targets = users reached by RUN_AS /
+// RELATED_TO from its events; linked actors = other IPs / users of the same
+// events; pages, high-level events from the structure; type, rule level, user
+// agent, service and log file of each event from /api/attrs (structure.py).
+// Shown in the Actors tab of the timeline and as a block of the inspector.
+const ACTOR_REL_NAMES = { IPAddress: ["REQUEST", "CONNECT"], User: ["PERFORMED"] };
+const TARGET_REL_NAMES = ["RUN_AS", "RELATED_TO"];
+const EVENT_LABEL_NAMES = ["HTTPRequest", "AuthEvent", "SystemEvent", "Event"];
+const LEVEL_NAMES = ["", "informational", "low", "medium", "high", "critical"];
+const actors = { db: null, attrs: null, loading: null, rows: null, all: 0, token: 0, error: "" };
+
+function profileShown() { return !!state.db && actors.db === state.db; }
+
+async function loadAttrs() {
+  const s = state.s, db = state.db, built = s.meta.built_at;
+  if (actors.attrs && actors.attrs.db === db && actors.attrs.built === built) return actors.attrs;
+  if (actors.loading) return actors.loading;
+  actors.loading = (async () => {
+    const res = await fetch(`api/attrs?db=${encodeURIComponent(db)}&built_at=${encodeURIComponent(built)}`);
+    if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error(b.detail || `HTTP ${res.status}`); }
+    const buf = await res.arrayBuffer(), dv = new DataView(buf);
+    if (new TextDecoder().decode(new Uint8Array(buf, 0, 4)) !== "SDGA") throw new Error("Not an attributes file");
+    const len = dv.getUint32(8, true), meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, len)));
+    const n = s.n;
+    let off = 12 + len;
+    const col = () => { const a = new Uint32Array(buf, off, n); off += 4 * n; return a; };
+    const a = { db, built, meta, type: col(), ua: col(), svc: col(), lf: col(), level: new Uint8Array(buf, off, n) };
+    if (state.db === db) actors.attrs = a;
+    return a;
+  })().finally(() => { actors.loading = null; });
+  return actors.loading;
+}
+
+// Node / relationship type indexes the profile works with (per structure)
+function profileIndex() {
+  const s = state.s;
+  if (s._profile) return s._profile;
+  const L = s.meta.labels, R = s.meta.rel_types;
+  const lab = (n) => L.indexOf(n);
+  const actorRels = new Map();          // label index -> Set of relationship type indexes
+  for (const [l, rels] of Object.entries(ACTOR_REL_NAMES)) {
+    if (lab(l) >= 0) actorRels.set(lab(l), new Set(rels.map((r) => R.indexOf(r)).filter((k) => k >= 0)));
+  }
+  const isEvent = new Uint8Array(L.length);
+  for (const l of EVENT_LABEL_NAMES) if (lab(l) >= 0) isEvent[lab(l)] = 1;
+  s._profile = { actorRels, isEvent, user: lab("User"), page: lab("Page"), hle: lab("HighLevelEvent"),
+                 targets: new Set(TARGET_REL_NAMES.map((r) => R.indexOf(r)).filter((k) => k >= 0)) };
+  return s._profile;
+}
+
+// Profile of actor v; unfiltered = whole case (export), else the shown graph
+function actorProfile(v, unfiltered = false, mark = null, stamp = 0) {
+  const s = state.s, csr = state.csr, a = actors.attrs, px = profileIndex();
+  const vis = unfiltered ? null : state.visible, R = s.meta.rel_types;
+  const relOn = (k) => unfiltered || state.shownTypes.has(R[k]);
+  const shown = (i) => !vis || vis[i];
+  const rels = px.actorRels.get(s.nodeLabel[v]);
+  const p = { i: v, kind: s.meta.labels[s.nodeLabel[v]], events: 0, anomaly: 0, unrecognized: 0, first: Infinity,
+              last: -Infinity, level: 0, types: new Map(), targets: new Map(), linked: new Map(), pages: new Map(),
+              uas: new Map(), svcs: new Map(), lfs: new Map(), hles: new Set() };
+  if (!rels) return p;
+  const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  const tm = state.times ? state.times.tMin : null;
+  if (!mark) { mark = new Uint32Array(s.n); stamp = 1; }
+  for (let k = csr.offset[v]; k < csr.offset[v + 1]; k++) {
+    const e = csr.edge[k];
+    if (s.src[e] !== v || !rels.has(s.type[e]) || !relOn(s.type[e])) continue;
+    const ev = s.dst[e];
+    if (!px.isEvent[s.nodeLabel[ev]] || !shown(ev) || mark[ev] === stamp) continue;
+    mark[ev] = stamp;
+    p.events++;
+    const f = s.nodeFlags[ev];
+    if (f & FLAG.unrecognized) p.unrecognized++;
+    else if (f & FLAG.detected) p.anomaly++;
+    if (tm && !Number.isNaN(tm[ev])) { if (tm[ev] < p.first) p.first = tm[ev]; if (tm[ev] > p.last) p.last = tm[ev]; }
+    if (a) {
+      if (a.type[ev]) bump(p.types, a.type[ev]);
+      if (a.level[ev] > p.level) p.level = a.level[ev];
+      if (a.ua[ev]) bump(p.uas, a.ua[ev]);
+      if (a.svc[ev]) bump(p.svcs, a.svc[ev]);
+      if (a.lf[ev]) bump(p.lfs, a.lf[ev]);
+    }
+    const seen = new Set();
+    for (let q = csr.offset[ev]; q < csr.offset[ev + 1]; q++) {
+      const x = csr.edge[q], t = s.type[x], into = s.dst[x] === ev, o = into ? s.src[x] : s.dst[x];
+      if (o === v || !relOn(t) || !shown(o)) continue;
+      const key = o * 256 + t;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const ol = s.nodeLabel[o], orels = px.actorRels.get(ol);
+      if (into && orels && orels.has(t)) bump(p.linked, o);
+      else if (ol === px.user && px.targets.has(t)) bump(p.targets, o);
+      else if (ol === px.page) bump(p.pages, o);
+      else if (ol === px.hle) p.hles.add(o);
+    }
+  }
+  return p;
+}
+
+const ranked = (m) => [...m.entries()].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+const caption = (i) => { const q = state.props.get(i); return q ? String(fullCaption(q.labels, q.props)) : `${nodeLabel(i)} #${i}`; };
+const actorName = (i) => `${nodeLabel(i) === "User" ? "User" : "IP"}: ${caption(i)}`;
+const attrName = (list, k) => (actors.attrs ? actors.attrs.meta[list][k - 1] : String(k));
+const analysed = () => !!(analysis.info && analysis.info.stage && analysis.info.stage !== "imported");
+
+// One table row (also the export row): the Actors tab columns
+function profileRow(p) {
+  const timed = Number.isFinite(p.first), ok = analysed();
+  return {
+    i: p.i, actor: caption(p.i), actor_type: p.kind,
+    "anomaly activity": ok ? p.anomaly : "-",
+    "unrecognized activity": ok ? p.unrecognized : "-",
+    "total activities": p.events,
+    "first seen": timed ? GraphFilters.formatTime(p.first) : "",
+    "last seen": timed ? GraphFilters.formatTime(p.last) : "",
+    "active span": timed ? formatSpan(p.last - p.first) : "",
+    "highest level": LEVEL_NAMES[p.level] || "",
+    "top event types": ranked(p.types).slice(0, 3).map(([k, n]) => `${attrName("types", k)} (${n})`).join("; "),
+    targets: ranked(p.targets).map(([k]) => caption(k)).join(", "),
+    "linked actors": ranked(p.linked).map(([k]) => actorName(k)).join(", "),
+    pages: p.pages.size,
+    "user agents": p.uas.size,
+    "high-level events": p.hles.size,
+  };
+}
+
+function formatSpan(sec) {
+  if (sec < 1) return "0 s";
+  const units = [["d", 86400], ["h", 3600], ["min", 60], ["s", 1]];
+  const parts = [];
+  let rest = Math.round(sec);
+  for (const [u, size] of units) {
+    const n = Math.floor(rest / size);
+    if (n || parts.length) parts.push([n, u]);
+    rest -= n * size;
+    if (parts.length === 2) break;
+  }
+  return parts.filter(([n]) => n).map(([n, u]) => `${n} ${u}`).join(" ");
+}
+
+const ACTOR_FIELDS = ["actor", "anomaly activity", "unrecognized activity", "total activities", "first seen", "last seen",
+                      "active span", "highest level", "top event types", "targets", "linked actors", "pages",
+                      "user agents", "high-level events"];
+const ACTOR_NUM = new Set(["anomaly activity", "unrecognized activity", "total activities", "pages", "user agents", "high-level events"]);
+const ACTOR_WIDE = new Set(["top event types", "targets", "linked actors"]);
+const ACTOR_EXPORT_FIELDS = ["actor", "actor_type", ...ACTOR_FIELDS.slice(1)];
+
+function actorNodes() {
+  const s = state.s, px = profileIndex(), out = [];
+  for (let i = 0; i < s.n; i++) if (px.actorRels.has(s.nodeLabel[i])) out.push(i);
+  return out;
+}
+
+function actorCounts() {
+  const vis = state.visible, all = actorNodes();
+  return { all: all.length, shown: vis ? all.filter((i) => vis[i]).length : all.length };
+}
+
+// Rows of every shown actor (or every actor of the case), names fetched, sorted
+async function profileRows(unfiltered = false) {
+  await loadAttrs();
+  const s = state.s, vis = unfiltered ? null : state.visible;
+  const list = actorNodes().filter((i) => !vis || vis[i]);
+  const mark = new Uint32Array(s.n);
+  const profs = list.map((v, k) => actorProfile(v, unfiltered, mark, k + 1));
+  const names = new Set(list);
+  for (const p of profs) { for (const k of p.targets.keys()) names.add(k); for (const k of p.linked.keys()) names.add(k); }
+  await fetchProps([...names]);
+  const rows = profs.map(profileRow);
+  const n = (v) => (typeof v === "number" ? v : 0);
+  rows.sort((x, y) => n(y["anomaly activity"]) - n(x["anomaly activity"])
+    || y["total activities"] - x["total activities"] || x.actor.localeCompare(y.actor));
+  return rows;
+}
+
+async function renderActorTable(reorder) {
+  const tl = state.tl, db = state.db;
+  $("tl-headrow").innerHTML = ACTOR_FIELDS.map((f) => `<th scope="col">${esc(f)}</th>`).join("");
+  if (reorder || !actors.rows) {
+    const token = ++actors.token;
+    if (!actors.rows) tlMessage("Profiling the actors…");
+    try {
+      const rows = await profileRows();
+      if (token !== actors.token || state.db !== db) return;
+      actors.rows = rows;
+    } catch (e) {
+      if (token === actors.token) tlMessage(`Could not profile the actors: ${e.message}`);
+      return;
+    }
+  }
+  if (tl.tab !== "actors" || !timelineOpen()) return;
+  const rows = actors.rows, n = rows.length, pages = Math.max(1, Math.ceil(n / TL_PAGE));
+  tl.page = Math.min(tl.page, pages - 1);
+  $("tl-pager").hidden = n <= TL_PAGE;
+  $("tl-range").textContent = n ? `${fmt(tl.page * TL_PAGE + 1)}–${fmt(Math.min(n, (tl.page + 1) * TL_PAGE))} of ${fmt(n)}` : "";
+  $("btn-tl-prev").disabled = tl.page === 0;
+  $("btn-tl-next").disabled = tl.page >= pages - 1;
+  if (!n) { tlMessage("No IP addresses or users shown in the graph."); return; }
+  $("tl-msg").textContent = "";
+  $("tl-rows").innerHTML = rows.slice(tl.page * TL_PAGE, (tl.page + 1) * TL_PAGE).map((r) => {
+    const cells = ACTOR_FIELDS.map((f) => {
+      const text = String(r[f] ?? "");
+      const cls = ACTOR_NUM.has(f) ? "num" : ACTOR_WIDE.has(f) ? "wide" : "";
+      const sw = f === "actor" ? `<span class="sw" style="background:${nodeColor(r.i)}"></span>` : "";
+      return `<td class="${cls}" title="${esc(text)}">${sw}${esc(text)}</td>`;
+    }).join("");
+    return `<tr data-i="${r.i}"${r.i === state.selected ? ' class="sel"' : ""}>${cells}</tr>`;
+  }).join("");
+}
+
+function showActorProfiles() {
+  if (!state.s) return;
+  actors.db = state.db;
+  actors.rows = null;
+  toggleAnalysis(false);
+  showTimelineTab("actors");
+  renderProfileStep();
+  if (state.selected != null) renderInspector(state.selected);
+}
+
+function closeActorTab() {
+  const tl = state.tl;
+  actors.db = null;
+  actors.rows = null;
+  if (tl.tab === "actors") { tl.tab = "events"; tl.order = null; tl.page = 0; renderTimeline(true); }
+  renderTimelineCount();
+  renderProfileStep();
+  if (state.selected != null) renderInspector(state.selected);
+}
+
+function renderProfileStep() {
+  const on = profileShown();
+  $("step-profile").classList.toggle("done", on);
+  $("btn-profile").disabled = !state.s;
+  $("btn-profile").textContent = on ? "Open actor profiles" : "Show actor profiles";
+  $("profile-status").textContent = on
+    ? "Profile columns in the Actors tab of the timeline; select an IP address or a user for its profile."
+    : "What each IP address and user did: span, event types, targets, linked actors.";
+}
+
+// Inspector block of an IP address or a user (shown graph)
+async function renderProfileBlock(i) {
+  const box = $("ins-profile");
+  if (!box || !profileShown() || !profileIndex().actorRels.has(state.s.nodeLabel[i])) return;
+  box.innerHTML = `<h3>Actor profile</h3><p class="muted">Profiling…</p>`;
+  let p;
+  try {
+    await loadAttrs();
+    p = actorProfile(i);
+    const want = [...ranked(p.targets).slice(0, 8), ...ranked(p.linked).slice(0, 8), ...ranked(p.pages).slice(0, 5)].map(([k]) => k);
+    await fetchProps(want);
+  } catch (e) {
+    if (state.selected === i) box.innerHTML = `<h3>Actor profile</h3><p class="error">${esc(e.message)}</p>`;
+    return;
+  }
+  if (state.selected !== i || !$("ins-profile")) return;
+  const timed = Number.isFinite(p.first), ok = analysed();
+  const facts = [
+    ["Active", timed ? `${formatSpan(p.last - p.first)} (${GraphFilters.formatTime(p.first)} to ${GraphFilters.formatTime(p.last)} UTC)` : "-"],
+    ["Events", ok ? `${fmt(p.events)} (${fmt(p.anomaly)} anomaly, ${fmt(p.unrecognized)} unrecognized)` : fmt(p.events)],
+    ["Highest level", LEVEL_NAMES[p.level] || "-"],
+    ["High-level events", fmt(p.hles.size)],
+  ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  const list = (title, m, name, limit = 8) => {
+    if (!m.size) return "";
+    const rows = ranked(m);
+    const items = rows.slice(0, limit).map(([k, n]) =>
+      `<li><span class="k" title="${esc(name(k))}">${esc(name(k))}</span><span class="n">${fmt(n)}</span></li>`).join("");
+    const more = rows.length > limit ? `<li class="more">… ${fmt(rows.length - limit)} more</li>` : "";
+    return `<h3>${esc(title)} (${fmt(rows.length)})</h3><ul class="profile-list">${items}${more}</ul>`;
+  };
+  box.innerHTML = `<h3>Actor profile</h3><dl class="facts">${facts}</dl>` +
+    list("Event types", p.types, (k) => attrName("types", k)) +
+    list("Targets", p.targets, caption) +
+    list("Linked actors", p.linked, actorName) +
+    list("Pages", p.pages, caption, 5) +
+    list("User agents", p.uas, (k) => attrName("user_agents", k), 5) +
+    list("Services", p.svcs, (k) => attrName("services", k), 5) +
+    list("Log files", p.lfs, (k) => attrName("log_files", k), 5);
+}
+
+// Export of the Actors tab, made in the browser: current = shown actors (this
+// order), full = every actor of the case without filters
+async function downloadActors() {
+  const btn = $("btn-xt-download");
+  btn.disabled = true;
+  btn.textContent = "Preparing…";
+  try {
+    const rows = xt.scope === "current" && actors.rows ? actors.rows : await profileRows(xt.scope !== "current");
+    const out = rows.map((r) => Object.fromEntries(ACTOR_EXPORT_FIELDS.map((f) => [f, r[f]])));
+    let text;
+    if (xt.format === "json") {
+      text = JSON.stringify(Object.fromEntries(out.map((r, k) => [String(k), r])), null, 4);
+    } else {
+      const cell = (v) => { const t = v == null ? "" : String(v); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+      text = [ACTOR_EXPORT_FIELDS.map(cell).join(","), ...out.map((r) => ACTOR_EXPORT_FIELDS.map((f) => cell(r[f])).join(","))].join("\r\n") + "\r\n";
+    }
+    const name = `actor_profiles_${state.db.replace(/^sigmadft-/, "")}${xt.scope === "current" ? "_filtered" : ""}.${xt.format}`;
+    const url = URL.createObjectURL(new Blob([text], { type: xt.format === "json" ? "application/json" : "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    $("tl-export-dialog").close();
+    setStatus(`Downloaded ${name} (${fmt(out.length)} actors).`);
+  } catch (e) {
+    $("xt-result").textContent = `Export failed: ${e.message}`;
+    $("xt-result").className = "db-result error";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Download";
+  }
+}
+
+// ---------------------------------------------------------------- event path
+// Analysis "Event path" (graph2web: Attack path): every shortest path between a
+// start and an end node in the shown graph, read as undirected (an IP REQUESTs an
+// event that a user is RELATED_TO). "Actor network only" ignores NEXT,
+// FOLLOWED_BY, CONTAINS, FROM_FILE; "Through anomaly events only" lets only
+// anomaly events / HLEs inside a path (the ends are free). Ends from the selected
+// node (Use selected, or Path start / Path end in the inspector), kept while the
+// case is open. The result is a view: only the path nodes and relationships.
+const PATH_MAX = 50;
+const pathS = { db: null, start: null, end: null, actorOnly: true, anomalyOnly: true, result: null, error: "",
+                nodeMask: null, edgeMask: null };
+
+function pathState() {
+  if (pathS.db !== state.db) Object.assign(pathS, { db: state.db, start: null, end: null, result: null, error: "",
+                                                    nodeMask: null, edgeMask: null });
+  return pathS;
+}
+const caseDetected = () => !!(analysis.info && (analysis.info.stage === "detected" || analysis.info.stage === "reconstructed"));
+
+// Shown nodes by the filters alone (not the view)
+function filterVisible() {
+  const any = !!state.range || !!state.kwMatch || state.labelHidden.some(Boolean);
+  return any ? GraphFilters.visible(filterGraph(), state.labelHidden, state.range, state.kwMatch) : null;
+}
+
+async function setPathEnd(which, i = state.selected) {
+  const p = pathState();
+  if (i == null || !state.s) return;
+  await fetchProps([i]);
+  p[which] = { i, name: caption(i), label: nodeLabel(i) };
+  p.result = null;
+  p.error = "";
+  setStatus(`Event path ${which}: ${p[which].name}`);
+  renderPathStep();
+  if (state.selected === i) renderPathPick(i);
+}
+
+// All shortest paths (BFS + predecessor DAG); null = no path
+function shortestPaths(from, to, vis, actorOnly, anomalyOnly) {
+  const s = state.s, csr = state.csr, R = s.meta.rel_types;
+  const edgeOn = R.map((t) => state.shownTypes.has(t) && !(actorOnly && CENT_STRUCT.has(t)));
+  const L = s.meta.labels.map((l) => l === "HighLevelEvent" || EVENT_LABEL_NAMES.includes(l));
+  const passable = (w) => w === to || ((!vis || vis[w]) && (!anomalyOnly || !L[s.nodeLabel[w]] || (s.nodeFlags[w] & FLAG.anomaly)));
+  if (from === to) return { length: 0, count: 1, paths: [[from]], edges: [] };
+  const dist = new Int32Array(s.n).fill(-1), count = new Float64Array(s.n), preds = new Map();
+  dist[from] = 0;
+  count[from] = 1;
+  let frontier = [from];
+  while (frontier.length && dist[to] < 0) {
+    const next = [];
+    for (const v of frontier) {
+      const dv = dist[v];
+      for (let k = csr.offset[v]; k < csr.offset[v + 1]; k++) {
+        const e = csr.edge[k];
+        if (!edgeOn[s.type[e]]) continue;
+        const w = s.src[e] === v ? s.dst[e] : s.src[e];
+        if (w === v || !passable(w)) continue;
+        if (dist[w] < 0) { dist[w] = dv + 1; preds.set(w, new Set()); next.push(w); }
+        if (dist[w] === dv + 1 && !preds.get(w).has(v)) { preds.get(w).add(v); count[w] += count[v]; }
+      }
+    }
+    frontier = next;
+  }
+  if (dist[to] < 0) return null;
+  const paths = [];
+  const walk = (v, tail) => {
+    if (paths.length >= PATH_MAX) return;
+    if (v === from) { paths.push([from, ...tail]); return; }
+    for (const q of [...preds.get(v)].sort((a, b) => a - b)) walk(q, [v, ...tail]);
+  };
+  walk(to, []);
+  const edges = new Set();
+  for (const path of paths) for (let j = 1; j < path.length; j++) {
+    const a = path[j - 1], b = path[j];
+    for (let k = csr.offset[a]; k < csr.offset[a + 1]; k++) {
+      const e = csr.edge[k];
+      if (edgeOn[s.type[e]] && (s.src[e] === b || s.dst[e] === b)) edges.add(e);
+    }
+  }
+  return { length: dist[to], count: count[to], paths, edges: [...edges] };
+}
+
+async function findEventPath() {
+  const p = pathState(), s = state.s;
+  p.error = "";
+  p.result = null;
+  if (!s || !p.start || !p.end) return;
+  const vis = filterVisible();
+  const hidden = [p.start, p.end].find((e) => vis && !vis[e.i]);
+  if (hidden) {
+    p.error = `${hidden.name} is hidden by the filters: show it first.`;
+    renderPathStep();
+    return;
+  }
+  const anomalyOnly = p.anomalyOnly && caseDetected();
+  const how = [p.actorOnly ? "actor network" : "all relationships", anomalyOnly ? "anomaly events only" : ""].filter(Boolean).join(", ");
+  const res = shortestPaths(p.start.i, p.end.i, vis, p.actorOnly, anomalyOnly);
+  if (!res) {
+    p.error = `No path from ${p.start.name} to ${p.end.name} in the shown graph (${how}).`;
+    setStatus(p.error, true);
+    renderPathStep();
+    return;
+  }
+  const nodeMask = new Uint8Array(s.n), edgeMask = new Uint8Array(s.m);
+  let nodes = 0;
+  for (const path of res.paths) for (const v of path) if (!nodeMask[v]) { nodeMask[v] = 1; nodes++; }
+  for (const e of res.edges) edgeMask[e] = 1;
+  Object.assign(p, { nodeMask, edgeMask });
+  p.result = { length: res.length, count: res.count, listed: res.paths.length, nodes, how, from: p.start.name, to: p.end.name };
+  toggleAnalysis(false);
+  if (state.view === "path") state.view = null;      // a new result in the same view
+  await setView("path");
+  renderPathStep();
+  setStatus(`${pathBannerText()} (${how})`);
+  if (state.selected != null) closeInspector();     // a selection would grey out part of the path
+}
+
+function pathBannerText() {
+  const r = pathS.result;
+  if (!r) return "";
+  return `Event path: ${r.from} → ${r.to}: ${fmt(r.count)} shortest path${r.count === 1 ? "" : "s"} of ` +
+    `${r.length} step${r.length === 1 ? "" : "s"}${r.listed < r.count ? ` (first ${r.listed} shown)` : ""}, ${fmt(r.nodes)} nodes`;
+}
+
+function renderPathStep() {
+  const p = pathState();
+  const sel = state.selected;
+  for (const which of ["start", "end"]) {
+    const out = $(`path-${which}-name`), end = p[which];
+    out.textContent = end ? end.name : "none: select a node, then Use selected";
+    out.title = end ? `${end.label}: ${end.name}` : "";
+    out.classList.toggle("empty", !end);
+    $(`btn-path-${which}`).disabled = sel == null;
+  }
+  $("opt-path-actor").checked = p.actorOnly;
+  const detected = caseDetected();
+  $("opt-path-anomaly").checked = p.anomalyOnly && detected;
+  $("opt-path-anomaly").disabled = !detected;
+  $("opt-path-anomaly").parentElement.title = detected
+    ? "Events and high-level events inside the path must be anomalies (rule level low or higher)"
+    : "Needs anomaly detection first";
+  $("btn-path").disabled = !state.s || !p.start || !p.end;
+  $("btn-path-swap").disabled = !p.start && !p.end;
+  $("step-path").classList.toggle("done", !!p.result);
+  const r = p.result, status = $("path-status");
+  status.classList.toggle("error", !!p.error);
+  status.textContent = p.error || (r
+    ? `${fmt(r.count)} shortest path${r.count === 1 ? "" : "s"} of ${r.length} step${r.length === 1 ? "" : "s"}, ${fmt(r.nodes)} nodes (${r.how}).`
+    : "Shortest paths between two nodes, e.g. an IP address and a user, over the shown graph.");
+}
+
+// Inspector: use the shown node as an end of the event path
+function renderPathPick(i) {
+  const box = $("ins-path");
+  if (!box) return;
+  const p = pathState();
+  box.innerHTML = ["start", "end"].map((w) =>
+    `<button type="button" data-path-end="${w}" title="Use this node as the ${w} of the event path (Analysis, Event path)">` +
+    `Path ${w}${p[w] && p[w].i === i ? " ✓" : ""}</button>`).join("");
+}
+
+function bindPath() {
+  $("btn-path-start").addEventListener("click", () => setPathEnd("start"));
+  $("btn-path-end").addEventListener("click", () => setPathEnd("end"));
+  $("btn-path-swap").addEventListener("click", () => {
+    const p = pathState();
+    [p.start, p.end] = [p.end, p.start];
+    p.result = null;
+    p.error = "";
+    renderPathStep();
+    if (state.selected != null) renderPathPick(state.selected);
+  });
+  $("opt-path-actor").addEventListener("change", (e) => { pathState().actorOnly = e.target.checked; });
+  $("opt-path-anomaly").addEventListener("change", (e) => { pathState().anomalyOnly = e.target.checked; });
+  $("btn-path").addEventListener("click", findEventPath);
+  $("ins-body").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-path-end]");
+    if (b && state.selected != null) setPathEnd(b.dataset.pathEnd, state.selected);
+  });
+}
+
+// ---------------------------------------------------------------- centrality ranking
+// Analysis "Centrality ranking" (as graph2web): degree, betweenness, PageRank and
+// harmonic closeness of the shown nodes, on the shown relationships (minus NEXT,
+// FOLLOWED_BY, CONTAINS, FROM_FILE with "Actor network only"), read as an
+// undirected simple graph. Computed in a Web Worker (static/centrality.js): exact
+// up to 5,000 nodes, else betweenness/closeness from 500 sampled sources. Shown in
+// the Centrality tab of the timeline and as a block of the inspector.
+const CENT_STRUCT = new Set(["NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE"]);
+const ENTITY_NAMES = new Set(["IPAddress", "User", "Page", "UserAgent", "Service"]);
+const CENT_METRICS = ["degree", "betweenness", "pagerank", "closeness"];
+const CENT_NOUN = { entities: "entities", events: "events", other: "other nodes" };
+const CENT_EXPORT_FIELDS = ["node", "node_type", "degree", "degree_norm", "betweenness", "betweenness_norm",
+                            "pagerank", "closeness", "closeness_norm"];
+const cent = {
+  tabDb: null, result: null, busy: false, progress: 0, error: "", worker: null, token: 0, rows: null,
+  actorOnly: localStorage.getItem("webdft.actorNetwork") !== "0",
+  show: localStorage.getItem("webdft.centralityShow") || "entities",
+  sort: "betweenness",
+};
+
+function centTabShown() { return !!state.db && cent.tabDb === state.db; }
+function centResult() {
+  const r = cent.result;
+  return r && state.s && r.db === state.db && r.built === state.s.meta.built_at ? r : null;
+}
+function centCategory(i) {
+  const l = nodeLabel(i);
+  return EVENT_LABEL_NAMES.includes(l) ? "events" : ENTITY_NAMES.has(l) ? "entities" : "other";
+}
+const centEdgeOn = (t) => state.shownTypes.has(t) && !(cent.actorOnly && CENT_STRUCT.has(t));
+
+// What a run is computed on, to tell when the filters changed since
+function centSignature() {
+  const s = state.s, vis = state.visible, on = s.meta.rel_types.map(centEdgeOn);
+  let nodes = 0, edges = 0;
+  for (let i = 0; i < s.n; i++) if (!vis || vis[i]) nodes++;
+  for (let e = 0; e < s.m; e++) if (on[s.type[e]] && (!vis || (vis[s.src[e]] && vis[s.dst[e]]))) edges++;
+  return `${nodes}|${edges}|${cent.actorOnly}|${[...state.shownTypes].sort().join(",")}`;
+}
+
+function runCentrality() {
+  const s = state.s;
+  if (!s) return;
+  const vis = state.visible, on = s.meta.rel_types.map(centEdgeOn);
+  const pos = new Int32Array(s.n).fill(-1), idx = [];
+  for (let i = 0; i < s.n; i++) if (!vis || vis[i]) { pos[i] = idx.length; idx.push(i); }
+  let m = 0;
+  for (let e = 0; e < s.m; e++) if (on[s.type[e]] && pos[s.src[e]] >= 0 && pos[s.dst[e]] >= 0) m++;
+  const src = new Uint32Array(m), dst = new Uint32Array(m);
+  for (let e = 0, k = 0; e < s.m; e++) {
+    if (!on[s.type[e]] || pos[s.src[e]] < 0 || pos[s.dst[e]] < 0) continue;
+    src[k] = pos[s.src[e]]; dst[k] = pos[s.dst[e]]; k++;
+  }
+  if (cent.worker && cent.busy) { cent.worker.terminate(); cent.worker = null; }   // a newer run replaces it
+  if (!cent.worker) cent.worker = new Worker("static/centrality.js");
+  const token = ++cent.token, db = state.db, built = s.meta.built_at, signature = centSignature(), actorOnly = cent.actorOnly;
+  const t0 = performance.now();
+  cent.busy = true;
+  cent.progress = 0;
+  cent.error = "";
+  cent.rows = null;
+  renderCentAll();
+  cent.worker.onmessage = (e) => {
+    const d = e.data;
+    if (d.token !== token) return;
+    if (d.progress != null) { cent.progress = d.progress; renderCentMeta(); return; }
+    cent.busy = false;
+    if (d.error) { cent.error = `Centrality failed: ${d.error}`; setStatus(cent.error, true); renderCentAll(); return; }
+    const r = d.result, N = r.nodes, pairs = ((N - 1) * (N - 2)) / 2;
+    Object.assign(r, { db, built, signature, actorOnly, pos, idx: Int32Array.from(idx), ms: Math.round(performance.now() - t0),
+                       norm: { degree: N > 1 ? 1 / (N - 1) : 0, betweenness: pairs > 0 ? 1 / pairs : 0, pagerank: 1,
+                               closeness: N > 1 ? 1 / (N - 1) : 0 } });
+    if (state.db !== db) return;
+    cent.result = r;
+    setStatus(`Centrality: ${fmt(r.nodes)} nodes, ${fmt(r.relationships)} relationships, ` +
+              `${r.exact ? "exact" : `approx. (${r.samples} sampled sources)`}, ${secs(r.ms)}.`);
+    renderCentAll();
+    if (state.selected != null) renderCentBlock(state.selected);
+  };
+  cent.worker.postMessage({ n: idx.length, src, dst, token }, [src.buffer, dst.buffer]);
+}
+
+function renderCentAll() {
+  renderCentStep();
+  renderTimelineCount();
+  if (timelineOpen() && state.tl.tab === "cent") renderCentTable(false);
+}
+
+function renderCentMeta() {
+  const r = centResult(), meta = $("cent-meta");
+  const stale = r && !cent.busy && r.signature !== centSignature();
+  meta.classList.toggle("stale", !!stale);
+  meta.textContent = cent.busy ? `Computing… ${Math.round(cent.progress * 100)}%` : cent.error ? cent.error : !r ? ""
+    : `${fmt(r.nodes)} nodes, ${fmt(r.relationships)} relationships · ${r.exact ? "exact" : `approx. (${r.samples} sampled sources)`}` +
+      ` · ${secs(r.ms)}${stale ? " · the shown graph changed: Run again" : ""}`;
+  for (const b of document.querySelectorAll("[data-cshow]")) b.setAttribute("aria-pressed", String(b.dataset.cshow === cent.show));
+  $("opt-actor-network").checked = cent.actorOnly;
+  $("btn-cent-run").disabled = !state.s || cent.busy;
+}
+
+// Ranked rows (compact indexes of the result): shown nodes of the chosen kind
+function centRows(all = false) {
+  const r = centResult();
+  if (!r) return null;
+  if (!all && cent.rows) return cent.rows;
+  const vis = state.visible, out = [];
+  for (let k = 0; k < r.idx.length; k++) {
+    const i = r.idx[k];
+    if (!all && ((vis && !vis[i]) || (cent.show !== "all" && centCategory(i) !== cent.show))) continue;
+    out.push(k);
+  }
+  const key = r[all ? "betweenness" : cent.sort];
+  out.sort((a, b) => key[b] - key[a] || r.idx[a] - r.idx[b]);
+  if (!all) cent.rows = out;
+  return out;
+}
+
+function centCounts() {
+  const r = centResult();
+  if (!r) return null;
+  const vis = state.visible;
+  let all = 0, shown = 0;
+  for (let k = 0; k < r.idx.length; k++) {
+    const i = r.idx[k];
+    if (cent.show !== "all" && centCategory(i) !== cent.show) continue;
+    all++;
+    if (!vis || vis[i]) shown++;
+  }
+  return { all, shown };
+}
+
+const centCell = (r, f, k) => (f === "degree" ? fmt(r.degree[k]) : f === "pagerank" ? r.pagerank[k].toFixed(5) : (r[f][k] * r.norm[f]).toFixed(4));
+
+async function renderCentTable(reorder) {
+  const tl = state.tl;
+  renderCentMeta();
+  $("tl-headrow").innerHTML = ["rank", "node", "label", ...CENT_METRICS].map((f) =>
+    CENT_METRICS.includes(f)
+      ? `<th scope="col" data-sort="${f}"${f === cent.sort ? ' aria-sort="descending"' : ""} title="Sort by ${f}">${f}</th>`
+      : `<th scope="col">${f}</th>`).join("");
+  if (!centResult()) {
+    if (!cent.busy && !cent.error) runCentrality();
+    tlMessage(cent.error || "Computing the centrality…");
+    $("tl-pager").hidden = true;
+    return;
+  }
+  if (reorder) cent.rows = null;
+  const r = centResult(), rows = centRows(), n = rows.length, pages = Math.max(1, Math.ceil(n / TL_PAGE));
+  tl.page = Math.min(tl.page, pages - 1);
+  $("tl-pager").hidden = n <= TL_PAGE;
+  $("tl-range").textContent = n ? `${fmt(tl.page * TL_PAGE + 1)}–${fmt(Math.min(n, (tl.page + 1) * TL_PAGE))} of ${fmt(n)}` : "";
+  $("btn-tl-prev").disabled = tl.page === 0;
+  $("btn-tl-next").disabled = tl.page >= pages - 1;
+  if (!n) { tlMessage("No computed nodes of this kind are shown in the graph."); return; }
+  const start = tl.page * TL_PAGE, part = rows.slice(start, start + TL_PAGE), token = ++tl.token;
+  const draw = () => {
+    $("tl-msg").textContent = "";
+    $("tl-rows").innerHTML = part.map((k, j) => {
+      const i = r.idx[k], name = state.props.has(i) ? caption(i) : "…";
+      return `<tr data-i="${i}"${i === state.selected ? ' class="sel"' : ""}><td class="num">${fmt(start + j + 1)}</td>` +
+        `<td class="wide" title="${esc(name)}"><span class="sw" style="background:${nodeColor(i)}"></span>${esc(name)}</td>` +
+        `<td>${esc(nodeLabel(i))}</td>` + CENT_METRICS.map((f) => `<td class="num">${centCell(r, f, k)}</td>`).join("") + "</tr>";
+    }).join("");
+  };
+  draw();
+  const need = part.map((k) => r.idx[k]).filter((i) => !state.props.has(i));
+  if (need.length) {
+    try { await fetchProps(need); } catch (e) { if (token === tl.token) tlMessage(`Could not load the names: ${e.message}`); return; }
+    if (token === tl.token && tl.tab === "cent") draw();
+  }
+}
+
+// Inspector block: values + rank among the computed nodes of the same kind
+function renderCentBlock(i) {
+  const box = $("ins-cent"), r = centResult();
+  if (!box) return;
+  if (!r || !centTabShown() || r.pos[i] < 0) { box.innerHTML = ""; return; }
+  const k = r.pos[i], cat = centCategory(i);
+  const same = [];
+  for (let q = 0; q < r.idx.length; q++) if (centCategory(r.idx[q]) === cat) same.push(q);
+  const line = (f) => {
+    const mine = r[f][k];
+    let rank = 1;
+    for (const q of same) if (r[f][q] > mine) rank++;
+    return `${centCell(r, f, k)} (#${fmt(rank)} of ${fmt(same.length)} ${CENT_NOUN[cat]})`;
+  };
+  const facts = [["Betweenness", "betweenness"], ["PageRank", "pagerank"], ["Closeness", "closeness"], ["Degree", "degree"]]
+    .map(([t, f]) => `<dt>${t}</dt><dd>${esc(line(f))}</dd>`).join("");
+  box.innerHTML = `<h3>Centrality${r.exact ? "" : " (approx.)"}${r.actorOnly ? ", actor network" : ""}</h3><dl class="facts">${facts}</dl>`;
+}
+
+function showCentralityRanking() {
+  if (!state.s) return;
+  cent.tabDb = state.db;
+  toggleAnalysis(false);
+  const r = centResult();
+  if (!r || (!cent.busy && r.signature !== centSignature())) runCentrality();
+  showTimelineTab("cent");
+  renderCentStep();
+  if (state.selected != null) renderInspector(state.selected);
+}
+
+function closeCentTab() {
+  const tl = state.tl;
+  cent.tabDb = null;
+  if (tl.tab === "cent") { tl.tab = "events"; tl.order = null; tl.page = 0; renderTimeline(true); }
+  renderTimelineCount();
+  renderCentStep();
+  if (state.selected != null) renderCentBlock(state.selected);
+}
+
+function renderCentStep() {
+  const r = centResult(), on = centTabShown();
+  $("step-centrality").classList.toggle("done", !!(on && r));
+  $("btn-centrality").disabled = !state.s || cent.busy;
+  $("btn-centrality").textContent = on && r ? "Open ranking" : "Show ranking";
+  $("centrality-status").textContent = cent.busy ? `Computing… ${Math.round(cent.progress * 100)}%`
+    : on && r ? `${fmt(r.nodes)} nodes, ${fmt(r.relationships)} relationships, ${r.exact ? "exact" : "approx."}. Ranking in the Centrality tab of the timeline.`
+    : "Ranks the shown nodes by degree, betweenness, PageRank and closeness.";
+}
+
+// Names of many nodes (export): /api/captions, 50,000 a request
+async function fetchCaptions(indexes, onProgress) {
+  const out = new Array(indexes.length);
+  for (let k = 0; k < indexes.length; k += 50000) {
+    const part = indexes.slice(k, k + 50000);
+    const res = await fetch("api/captions", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ db: state.db, built_at: state.s.meta.built_at, idx: part }) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    body.captions.forEach((c, j) => { out[k + j] = c; });
+    if (onProgress) onProgress(Math.min(1, (k + part.length) / indexes.length));
+  }
+  return out;
+}
+
+// Export of the Centrality tab, made in the browser: current = the rows of the
+// tab (shown nodes of the chosen kind, in this order), full = every computed node
+// ranked by betweenness. Raw and normalized values.
+async function downloadCentrality() {
+  const btn = $("btn-xt-download"), r = centResult();
+  if (!r) return;
+  btn.disabled = true;
+  btn.textContent = "Preparing…";
+  try {
+    const rows = xt.scope === "current" ? centRows() : centRows(true);
+    const nodes = rows.map((k) => r.idx[k]);
+    const names = await fetchCaptions(nodes, (f) => { btn.textContent = `Names ${Math.round(f * 100)}%`; });
+    const rec = (j) => {
+      const k = rows[j];
+      return { node: names[j], node_type: nodeLabel(nodes[j]),
+               degree: r.degree[k], degree_norm: r.degree[k] * r.norm.degree,
+               betweenness: r.betweenness[k], betweenness_norm: r.betweenness[k] * r.norm.betweenness,
+               pagerank: r.pagerank[k], closeness: r.closeness[k], closeness_norm: r.closeness[k] * r.norm.closeness };
+    };
+    const parts = [];
+    if (xt.format === "json") {
+      parts.push("{");
+      for (let j = 0; j < rows.length; j++) {
+        const body = JSON.stringify(rec(j), null, 4).replace(/\n/g, "\n    ");
+        parts.push(`${j ? "," : ""}\n    ${JSON.stringify(String(j))}: ${body}`);
+      }
+      parts.push(rows.length ? "\n}" : "}");
+    } else {
+      const cell = (v) => { const t = v == null ? "" : String(v); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+      parts.push(CENT_EXPORT_FIELDS.join(",") + "\r\n");
+      for (let j = 0; j < rows.length; j++) { const o = rec(j); parts.push(CENT_EXPORT_FIELDS.map((f) => cell(o[f])).join(",") + "\r\n"); }
+    }
+    const name = `centrality_${state.db.replace(/^sigmadft-/, "")}${xt.scope === "current" ? "_filtered" : ""}.${xt.format}`;
+    const url = URL.createObjectURL(new Blob(parts, { type: xt.format === "json" ? "application/json" : "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    $("tl-export-dialog").close();
+    setStatus(`Downloaded ${name} (${fmt(rows.length)} nodes).`);
+  } catch (e) {
+    $("xt-result").textContent = `Export failed: ${e.message}`;
+    $("xt-result").className = "db-result error";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Download";
+  }
+}
+
+function bindCentrality() {
+  $("btn-centrality").addEventListener("click", showCentralityRanking);
+  $("btn-tl-close-c").addEventListener("click", closeCentTab);
+  $("btn-cent-run").addEventListener("click", runCentrality);
+  $("opt-actor-network").addEventListener("change", (e) => {
+    cent.actorOnly = e.target.checked;
+    localStorage.setItem("webdft.actorNetwork", cent.actorOnly ? "1" : "0");
+    runCentrality();
+  });
+  for (const b of document.querySelectorAll("[data-cshow]")) b.addEventListener("click", () => {
+    cent.show = b.dataset.cshow;
+    localStorage.setItem("webdft.centralityShow", cent.show);
+    cent.rows = null;
+    state.tl.page = 0;
+    renderTimelineCount();
+    renderCentTable(false);
+  });
+  $("tl-headrow").addEventListener("click", (e) => {
+    const th = e.target.closest("th[data-sort]");
+    if (!th || state.tl.tab !== "cent") return;
+    cent.sort = th.dataset.sort;
+    cent.rows = null;
+    state.tl.page = 0;
+    renderCentTable(false);
+  });
 }
 
 // ---------------------------------------------------------------- time range
@@ -1976,6 +2918,7 @@ function onGraphDblClick(e) {
 
 function closeInspector() {
   state.selected = null;
+  if (state.s) renderPathStep();
   $("inspector").hidden = true;
   scheduleLabels();
   timelineFollow(null);
@@ -2044,9 +2987,13 @@ async function renderInspector(i) {
 
   $("ins-body").innerHTML =
     `<div class="chips">${chips.join("")}</div>` +
-    (facts ? `<h3>Facts</h3><dl class="facts">${facts}</dl>` : "") + longs +
+    (facts ? `<h3>Facts</h3><dl class="facts">${facts}</dl>` : "") + `<div id="ins-path" class="path-pick"></div><div id="ins-cent"></div><div id="ins-profile"></div>` + longs +
     `<h3>Relationships · ${fmt(degree(i))}</h3>${nb || `<p class="muted">None.</p>`}` +
     `<details><summary>All properties (${Object.keys(p).length})</summary><table class="props">${all}</table></details>`;
+  renderProfileBlock(i);
+  renderCentBlock(i);
+  renderPathPick(i);
+  renderPathStep();
 }
 
 // ---------------------------------------------------------------- theme
@@ -2130,7 +3077,10 @@ function bind() {
   bindNewCase();
   bindTimeline();
   bindAnalysis();
+  bindHelp();
   bindSelection();
+  bindCentrality();
+  bindPath();
   $("types").addEventListener("change", (e) => {
     const box = e.target.closest("input");
     if (!box || !state.s) return;

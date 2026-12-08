@@ -375,6 +375,24 @@ def graph_times(db: str = Query(...), built_at: str = Query(...)) -> Response:
                         headers={"X-Times-Cached": "1" if cached else "0", "Cache-Control": "no-store"})
 
 
+@app.get("/api/attrs")
+def graph_attrs(db: str = Query(...), built_at: str = Query(...)) -> Response:
+    """Event attributes for the actor profile (structure.py: attrs layout) for the
+    structure with this built_at; 409 if the case changed since it was loaded."""
+    _check(db)
+    meta = structure.read_meta(structure.cache_path(RESULTS_DIR, db))
+    if not meta or meta.get("built_at") != built_at:
+        raise HTTPException(status_code=409, detail="The case changed since it was loaded: load it again.")
+    try:
+        path, cached = structure.get_attrs(driver(), db, RESULTS_DIR)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Neo4jError as e:
+        raise HTTPException(status_code=502, detail=_error_text(e))
+    return FileResponse(path, media_type="application/octet-stream",
+                        headers={"X-Attrs-Cached": "1" if cached else "0", "Cache-Control": "no-store"})
+
+
 # ---------------------------------------------------------------- timeline + export
 # Rows in the SigmaDFT output format (pipeline.FIELDS): once detected the row of
 # the detection output (read by offset), before that the "-" row built from the
@@ -619,6 +637,56 @@ class NodesRequest(BaseModel):
     db: str
     built_at: str              # structure the indexes belong to (meta.built_at)
     idx: List[int]
+
+
+CAPTIONS_MAX = 50000
+
+
+def _caption(labels, p) -> str:
+    """The node name of the page (fullCaption in static/app.js)."""
+    def text(v):
+        return "" if v is None else str(v)
+    if "HighLevelEvent" in labels:
+        return f"HLE {text(p.get('hle_id'))}: {text(p.get('type'))}"
+    if p.get("has_event_id"):
+        return f"LLE {text(p.get('event_id'))}: {p.get('sigmadft_type') or p.get('pattern') or p.get('log_type') or ''}"
+    for k in ("ip", "username", "path", "value", "name", "first"):
+        if p.get(k) is not None:
+            return text(p[k])
+    return ""
+
+
+@app.post("/api/captions")
+def captions(req: NodesRequest) -> Dict[str, Any]:
+    """Only the names of nodes (as the page shows them), by structure index: for
+    exports of many nodes, where /api/nodes (all properties) would be too heavy."""
+    _check(req.db)
+    if len(req.idx) > CAPTIONS_MAX:
+        raise HTTPException(status_code=400, detail=f"At most {CAPTIONS_MAX} nodes per request")
+    meta = structure.read_meta(structure.cache_path(RESULTS_DIR, req.db))
+    ids = structure.node_ids(RESULTS_DIR, req.db)
+    if not meta or ids is None or meta.get("built_at") != req.built_at:
+        raise HTTPException(status_code=409, detail="The case changed since it was loaded: load it again.")
+    wanted = []
+    for i in req.idx:
+        if not 0 <= i < len(ids):
+            raise HTTPException(status_code=400, detail=f"Node index out of range: {i}")
+        wanted.append(ids[i])
+    try:
+        with structure.read_session(driver(), req.db) as s:
+            rows = {r["id"]: r for r in s.run(
+                "UNWIND $ids AS id MATCH (n) WHERE id(n) = id "
+                "RETURN id(n) AS id, labels(n) AS labels, n.hle_id AS hle_id, n.type AS type, "
+                "n.event_id IS NOT NULL AS has_event_id, n.event_id AS event_id, n.sigmadft_type AS sigmadft_type, "
+                "n.pattern AS pattern, n.log_type AS log_type, n.ip AS ip, n.username AS username, n.path AS path, "
+                "n.value AS value, n.name AS name, n[head(keys(n))] AS first", ids=wanted)}
+    except Neo4jError as e:
+        raise HTTPException(status_code=502, detail=_error_text(e))
+    out = []
+    for nid in wanted:
+        r = rows.get(nid)
+        out.append(_caption(r["labels"], dict(r)) if r else "(not found)")
+    return {"captions": out}
 
 
 @app.post("/api/nodes")

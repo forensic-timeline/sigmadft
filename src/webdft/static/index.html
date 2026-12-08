@@ -108,9 +108,12 @@
       <section id="analysis-panel" aria-label="Analysis" hidden>
         <dl id="case-facts" class="case-facts"></dl>
         <section class="step" id="step-detect">
+          <div class="step-head">
           <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-detect-body">
-            <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M8 2.2 14.2 13H1.8Z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.2" r=".5" fill="currentColor" stroke="none"/></svg><span class="step-name">Anomaly detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
-          </button>
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M8 2.2 14.2 13H1.8Z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.2" r=".5" fill="currentColor" stroke="none"/></svg><span class="step-name">Anomaly detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="detect" aria-label="What is Anomaly detection?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
           <div id="step-detect-body" class="step-body" hidden>
             <p id="detect-status" class="step-status"></p>
             <div class="step-row">
@@ -128,9 +131,12 @@
           </div>
         </section>
         <section class="step" id="step-reconstruct">
+          <div class="step-head">
           <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-reconstruct-body">
-            <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2 14 5 8 8 2 5Z"/><path d="M2 8l6 3 6-3M2 11l6 3 6-3"/></svg><span class="step-name">Event reconstruction</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
-          </button>
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2 14 5 8 8 2 5Z"/><path d="M2 8l6 3 6-3M2 11l6 3 6-3"/></svg><span class="step-name">Event reconstruction</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="reconstruct" aria-label="What is Event reconstruction?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
           <div id="step-reconstruct-body" class="step-body" hidden>
             <p id="reconstruct-status" class="step-status"></p>
             <fieldset id="hle-levels" class="hle-levels">
@@ -145,6 +151,60 @@
                       title="Show the high-level event chain (high-level events linked by FOLLOWED_BY)" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
             </div>
             <p id="reconstruct-msg" class="db-result" role="status"></p>
+          </div>
+        </section>
+        <section class="step" id="step-profile">
+          <div class="step-head">
+            <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-profile-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.5" r="2.75"/><path d="M2.75 14c.6-2.9 2.7-4.5 5.25-4.5s4.65 1.6 5.25 4.5"/></svg><span class="step-name">Actor profile</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="profile" aria-label="What is Actor profile?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-profile-body" class="step-body" hidden>
+            <p id="profile-status" class="step-status"></p>
+            <div class="step-row">
+              <button id="btn-profile" type="button" class="primary"
+                      title="Profile every IP address and user: in the Actors tab of the timeline and in the inspector">Show actor profiles</button>
+            </div>
+            <p id="profile-msg" class="db-result" role="status"></p>
+          </div>
+        </section>
+        <section class="step" id="step-centrality">
+          <div class="step-head">
+            <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-centrality-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="3.5" x2="14" y2="3.5"/><line x1="2" y1="8" x2="10.5" y2="8"/><line x1="2" y1="12.5" x2="6.5" y2="12.5"/></svg><span class="step-name">Centrality ranking</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="centrality" aria-label="What is Centrality ranking?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-centrality-body" class="step-body" hidden>
+            <p id="centrality-status" class="step-status"></p>
+            <div class="step-row">
+              <button id="btn-centrality" type="button" class="primary"
+                      title="Rank the shown nodes by degree, betweenness, PageRank and closeness, in the Centrality tab of the timeline">Show ranking</button>
+            </div>
+          </div>
+        </section>
+        <section class="step" id="step-path">
+          <div class="step-head">
+            <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-path-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.75"/><circle cx="12.5" cy="3.5" r="1.75"/><path d="M5.25 12.5h4a2.25 2.25 0 0 0 0-4.5h-2.5a2.25 2.25 0 0 1 0-4.5h4"/></svg><span class="step-name">Event path</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="path" aria-label="What is Event path?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-path-body" class="step-body" hidden>
+            <p id="path-status" class="step-status"></p>
+            <dl class="path-ends">
+              <dt>Start</dt><dd id="path-start-name" class="path-end-name"></dd>
+              <dd><button id="btn-path-start" type="button" title="Use the node selected in the graph as the start (an IP address, for example)">Use selected</button></dd>
+              <dt>End</dt><dd id="path-end-name" class="path-end-name"></dd>
+              <dd><button id="btn-path-end" type="button" title="Use the node selected in the graph as the end (a user or an event, for example)">Use selected</button></dd>
+            </dl>
+            <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which link almost everything"><input id="opt-path-actor" type="checkbox" checked> Actor network only</label>
+            <label class="check"><input id="opt-path-anomaly" type="checkbox" checked> Through anomaly events only</label>
+            <div class="step-row">
+              <button id="btn-path" type="button" class="primary" title="Show every shortest path between start and end in the shown graph">Find paths</button>
+              <button id="btn-path-swap" type="button" title="Swap start and end">Swap</button>
+            </div>
           </div>
         </section>
       </section>
@@ -212,6 +272,16 @@
             <button type="button" id="btn-tl-close-h" class="tab-close" aria-label="Close the High-level events tab"
                     title="Close (open it again from Analysis &gt; Event reconstruction &gt; Show high-level event chain)">&times;</button>
           </span>
+          <span id="tl-tab-actors" class="tab-wrap" hidden>
+            <button type="button" role="tab" class="tl-tab" data-tab="actors" aria-selected="false" aria-controls="tl-body">Actors <span id="tl-count-a" class="total"></span></button>
+            <button type="button" id="btn-tl-close-a" class="tab-close" aria-label="Close the Actors tab"
+                    title="Close (open it again from Analysis &gt; Actor profile)">&times;</button>
+          </span>
+          <span id="tl-tab-cent" class="tab-wrap" hidden>
+            <button type="button" role="tab" class="tl-tab" data-tab="cent" aria-selected="false" aria-controls="tl-body">Centrality <span id="tl-count-c" class="total"></span></button>
+            <button type="button" id="btn-tl-close-c" class="tab-close" aria-label="Close the Centrality tab"
+                    title="Close (open it again from Analysis &gt; Centrality ranking)">&times;</button>
+          </span>
         </span>
         <span class="spacer"></span>
         <span id="tl-pager" hidden>
@@ -226,6 +296,16 @@
         </button>
       </header>
       <div id="tl-body" hidden>
+        <div id="cent-bar" role="group" aria-label="Centrality options" hidden>
+          <span class="seg" role="group" aria-label="Nodes in the ranking">
+            <button type="button" data-cshow="entities" title="IP addresses, users, pages, user agents, services">Entities</button>
+            <button type="button" data-cshow="events" title="Low-level events">Events</button>
+            <button type="button" data-cshow="all" title="Every shown node">All</button>
+          </span>
+          <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which would make events and log files look central"><input id="opt-actor-network" type="checkbox" checked> Actor network only</label>
+          <button id="btn-cent-run" type="button" title="Compute again on the shown nodes and relationships">Run</button>
+          <span id="cent-meta" class="muted"></span>
+        </div>
         <p id="tl-msg" class="muted"></p>
         <table id="tl-table">
           <thead><tr id="tl-headrow"></tr></thead>
@@ -277,9 +357,11 @@
     </form>
   </dialog>
 
+  <div id="help-tip" role="tooltip" hidden></div>
+
   <dialog id="tl-export-dialog" aria-labelledby="tl-export-title">
     <h2 id="tl-export-title">Export timeline</h2>
-    <p class="hint">Rows in the SigmaDFT output format (<code>id, date_time_min, date_time_max, evidence_message,
+    <p class="hint" id="xt-hint">Rows in the SigmaDFT output format (<code>id, date_time_min, date_time_max, evidence_message,
       type_candidate, type, description, category, plugin, files, keys</code>), as <code>sigmadft</code> writes them.</p>
     <div class="settings">
       <label class="setting-item menu-row">

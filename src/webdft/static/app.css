@@ -380,3 +380,45 @@ button.link:disabled { color: var(--ink-faint); cursor: default; }
   font-variant-numeric: tabular-nums; color: var(--ink); }
 #sel-info[hidden] { display: none; }
 button.mini { padding: 0 7px; font-size: 11.5px; line-height: 17px; }
+
+/* "?" next to each analysis: what it is and what it does (hover, focus or click) */
+.step-head { display: flex; align-items: center; gap: 4px; }
+.step-head .step-toggle { flex: 1; min-width: 0; }
+.help-btn { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  background: none; border: 0; border-radius: 50%; color: var(--ink-faint); }
+.help-btn:hover, .help-btn:focus-visible, .help-btn[aria-expanded="true"] { color: var(--ink); background: var(--raised); }
+#help-tip { position: fixed; z-index: 20; max-width: 320px; background: var(--raised); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px; font-size: 12px; line-height: 1.5;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .16); }
+#help-tip[hidden] { display: none; }
+#help-tip strong { display: block; margin-bottom: 4px; font-size: 12.5px; }
+#help-tip p { margin: 0 0 6px; }
+#help-tip p:last-child { margin-bottom: 0; }
+#help-tip code { font-family: var(--mono); font-size: 11px; }
+
+/* Actor profile: Actors tab + inspector block */
+#tl-table td .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.profile-list { list-style: none; margin: 0 0 8px; padding: 0; font-size: 12px; }
+.profile-list li { display: flex; gap: 8px; justify-content: space-between; padding: 1px 0; }
+.profile-list li .n { color: var(--ink-soft); font-variant-numeric: tabular-nums; flex: none; }
+.profile-list li .k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.profile-list li.more { color: var(--ink-faint); }
+
+/* Centrality tab: options bar above the table, sortable metric headers */
+#cent-bar { position: sticky; left: 0; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
+#cent-bar[hidden] { display: none; }
+#cent-bar .check { padding: 0; }
+#cent-meta.stale { color: var(--ink); }
+#tl-table th[data-sort] { cursor: pointer; }
+#tl-table th[data-sort]:hover { color: var(--ink); }
+#tl-table th[aria-sort="descending"]::after { content: " \2193"; }
+
+/* Event path: start / end of the step, buttons in the inspector */
+.path-ends { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; margin: 6px 0; font-size: 12px; }
+.path-ends dt { color: var(--ink-soft); }
+.path-ends dd { margin: 0; min-width: 0; }
+.path-end-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path-end-name.empty { color: var(--ink-faint); }
+.path-pick { display: flex; gap: 6px; margin: 6px 0 2px; }
+.step-status.error { color: var(--error, #c0392b); }

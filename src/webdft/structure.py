@@ -79,7 +79,7 @@ def remove_cache(results_dir: Path, db: str) -> None:
     from webdft import search   # the search index belongs to the structure too
     search.remove_files(results_dir, db)
     for path in (cache_path(results_dir, db), Path(str(cache_path(results_dir, db)) + ".ids"),
-                 times_path(results_dir, db)):
+                 times_path(results_dir, db), attrs_path(results_dir, db)):
         try:
             path.unlink()
         except OSError:          # missing, or still open in another process
@@ -375,6 +375,116 @@ def get_times(driver, db: str, results_dir: Path, positions=None) -> Tuple[Path,
             f.write(t_max.tobytes())
             f.write(seq.tobytes())
             f.write(pos.tobytes())
+        os.replace(tmp, path)
+        return path, False
+
+
+# ---------------------------------------------------------------- event attributes
+# What the actor profile needs of each Event besides the structure and the times,
+# per node index of the cached structure: SigmaDFT type, highest rule level, user
+# agent, service and log file, as indexes into string lists of the metadata.
+# Binary "SDGA": magic, uint32 version, uint32 metadata length, metadata JSON
+# ({built_at, types, user_agents, services, log_files}, padded to 4 bytes), then
+# uint32 type[n], uint32 user_agent[n], uint32 service[n], uint32 log_file[n]
+# (list index + 1, 0 = none) and uint8 level[n] (0 = no rule level, then
+# informational 1, low 2, medium 3, high 4, critical 5). Nodes other than Event = 0.
+ATTRS_MAGIC = b"SDGA"
+ATTRS_VERSION = 1
+
+
+def attrs_path(results_dir: Path, db: str) -> Path:
+    return cache_dir(results_dir) / f"{db}.attrs"
+
+
+def _attrs_meta(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+            if len(head) < 12 or head[:4] != ATTRS_MAGIC:
+                return None
+            version, length = struct.unpack("<II", head[4:])
+            if version != ATTRS_VERSION:
+                return None
+            return json.loads(f.read(length).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _rule_level(cand) -> int:
+    """Highest rule level among the matched rules (0 = none has a level)."""
+    if isinstance(cand, str):
+        try:
+            cand = json.loads(cand)
+        except ValueError:
+            return 0
+    best = 0
+    if isinstance(cand, dict):
+        for info in cand.values():
+            level = info.get("level") if isinstance(info, dict) else None
+            if level in RULE_LEVELS:
+                best = max(best, len(RULE_LEVELS) - RULE_LEVELS.index(level))
+    return best
+
+
+def get_attrs(driver, db: str, results_dir: Path) -> Tuple[Path, bool]:
+    """Path of the event attributes file of the cached structure of `db` (built
+    if missing or made for another structure) and whether it was cached."""
+    meta = read_meta(cache_path(results_dir, db))
+    ids = node_ids(results_dir, db)
+    if not meta or ids is None:
+        raise FileNotFoundError("No structure for this case yet")
+    path = attrs_path(results_dir, db)
+    with _lock(db):
+        am = _attrs_meta(path)
+        if am and am.get("built_at") == meta["built_at"]:
+            return path, True
+        n = len(ids)
+        index_of = {nid: i for i, nid in enumerate(ids)}
+        level = array("B", [0]) * n
+        columns: Dict[str, Tuple[array, list]] = {}
+        # grouped per value in Cypher: few records, each with the ids of its events
+        queries = {
+            "types": "MATCH (n:Event) WHERE n.sigmadft_type IS NOT NULL AND n.sigmadft_type <> '-' "
+                     "WITH n.sigmadft_type AS v, n.sigmadft_type_candidate AS c, collect(id(n)) AS ids "
+                     "RETURN v, c, ids",
+            "user_agents": "MATCH (n:Event) WHERE n.user_agent IS NOT NULL "
+                           "WITH toString(n.user_agent) AS v, collect(id(n)) AS ids RETURN v, null AS c, ids",
+            "services": "MATCH (n:Event) WHERE n.service IS NOT NULL "
+                        "WITH toString(n.service) AS v, collect(id(n)) AS ids RETURN v, null AS c, ids",
+            "log_files": "MATCH (n:Event) WITH coalesce(n.log_file, n.display_name) AS f, n WHERE f IS NOT NULL "
+                         "WITH toString(f) AS v, collect(id(n)) AS ids RETURN v, null AS c, ids",
+        }
+        with _session(driver, db) as s:
+            for name, query in queries.items():
+                col = array("I", [0]) * n
+                values: list = []
+                number: Dict[str, int] = {}
+                for rec in s.run(query):
+                    v = rec["v"]
+                    k = number.get(v)
+                    if k is None:
+                        values.append(v)
+                        k = number[v] = len(values)
+                    lv = _rule_level(rec["c"]) if name == "types" else 0
+                    for nid in rec["ids"]:
+                        i = index_of.get(nid)
+                        if i is not None:
+                            col[i] = k
+                            if lv:
+                                level[i] = lv
+                columns[name] = (col, values)
+        head = json.dumps({"built_at": meta["built_at"], **{k: v[1] for k, v in columns.items()}},
+                          ensure_ascii=False).encode("utf-8")
+        head += b" " * (-(12 + len(head)) % 4)
+        tmp = Path(str(path) + ".part")
+        with open(tmp, "wb") as f:
+            f.write(ATTRS_MAGIC + struct.pack("<II", ATTRS_VERSION, len(head)) + head)
+            for name in ("types", "user_agents", "services", "log_files"):
+                col = columns[name][0]
+                if array("I", [1]).tobytes() != struct.pack("<I", 1):
+                    col.byteswap()
+                f.write(col.tobytes())
+            f.write(level.tobytes())
         os.replace(tmp, path)
         return path, False
 
