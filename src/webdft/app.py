@@ -40,7 +40,7 @@ import secrets
 import threading
 import time
 from fastapi.responses import StreamingResponse
-from webdft import search, structure
+from webdft import graphexport, search, structure
 
 STATIC_DIR = Path(__file__).parent / "static"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -559,6 +559,46 @@ def prepare_export(req: ExportRequest) -> Dict[str, Any]:
     return {"token": token, "name": job["name"], "rows": len(job["ids"]) if "ids" in job else None}
 
 
+def _keep_export(job: Dict[str, Any]) -> str:
+    token = secrets.token_urlsafe(16)
+    now = time.time()
+    with _exports_lock:
+        for t in [t for t, j in _exports.items() if now - j["at"] > EXPORT_TTL]:
+            del _exports[t]
+        job["at"] = now
+        _exports[token] = job
+    return token
+
+
+@app.post("/api/graph-export")
+async def prepare_graph_export(request: Request) -> Dict[str, Any]:
+    """Step 1 of Export graph (GraphML / GEXF, graphexport.py): the browser sends
+    the exported node and relationship indexes of its structure plus the
+    analysis columns as one binary body; the file is then written by the server
+    while GET /api/export/{token} streams it to disk."""
+    body = await request.body()
+    try:
+        head = graphexport.parse_request(body)
+    except (graphexport.ExportError, ValueError, KeyError) as e:
+        raise HTTPException(status_code=400, detail=f"Bad export request: {e}")
+    db = str(head.get("db", ""))
+    _check(db)
+    if head.get("format") not in ("graphml", "gexf"):
+        raise HTTPException(status_code=400, detail="format must be graphml or gexf.")
+    path = structure.cache_path(RESULTS_DIR, db)
+    meta = structure.read_meta(path)
+    ids = structure.node_ids(RESULTS_DIR, db)
+    if not meta or ids is None or meta.get("built_at") != head.get("built_at"):
+        raise HTTPException(status_code=409, detail="The case changed since it was loaded: load it again.")
+    n, m = meta["nodes"], meta["edges"]
+    if any(i >= n for i in head["nodes"]) or any(e >= m for e in head["edges"]):
+        raise HTTPException(status_code=400, detail="Node or relationship index out of range.")
+    name = f"graph_{db[len('sigmadft-'):]}.{head['format']}"
+    token = _keep_export({"kind": "graph", "head": head, "ids": ids, "path": None, "structure": path, "name": name,
+                          "format": head["format"]})
+    return {"token": token, "name": name, "nodes": len(head["nodes"]), "relationships": len(head["edges"])}
+
+
 @app.get("/api/export/{token}")
 def download_export(token: str) -> Response:
     with _exports_lock:
@@ -566,6 +606,14 @@ def download_export(token: str) -> Response:
     if not job:
         raise HTTPException(status_code=404, detail="This export has expired: export again.")
     headers = {"Content-Disposition": f'attachment; filename="{job["name"]}"', "Cache-Control": "no-store"}
+    if job.get("kind") == "graph":
+        with _exports_lock:
+            _exports.pop(token, None)          # once: the arrays can be large
+        head = job["head"]
+        body = graphexport.stream(head, lambda: structure.read_session(driver(), head["db"]), RESULTS_DIR,
+                                  job["ids"], job["structure"])
+        media = "application/gexf+xml" if job["format"] == "gexf" else "application/graphml+xml"
+        return StreamingResponse(body, headers=headers, media_type=media)
     if "path" in job:
         return FileResponse(job["path"], filename=job["name"],
                             media_type="application/json" if job["format"] == "json" else "text/csv")

@@ -545,6 +545,7 @@ function shownCount() {
 
 function renderCounts() {
   const s = state.s, lc = state.linkCount;
+  $("btn-export-graph").disabled = !s;
   if (!s) { $("counts").textContent = ""; return; }
   const shown = shownCount();
   $("counts").textContent = `${shown === s.n ? fmt(s.n) : `${fmt(shown)}/${fmt(s.n)}`} nodes · ` +
@@ -3466,8 +3467,550 @@ function applyTheme(name) {
 
 // ---------------------------------------------------------------- wiring
 
+// ---------------------------------------------------------------- export graph (status bar)
+// GraphML / GEXF are written by the server (webdft/graphexport.py) from the node and
+// relationship indexes sent here plus the analysis columns; PNG = the graph area as shown.
+
+const xg = {
+  format: ["graphml", "gexf", "png", "svg", "pdf"].includes(localStorage.getItem("webdft.graphFormat")) ? localStorage.getItem("webdft.graphFormat") : "graphml",
+  area: localStorage.getItem("webdft.imageArea") === "fit" ? "fit" : "view",     // SVG / PDF: current view | shown graph
+  limit: Math.max(1000, Number(localStorage.getItem("webdft.vectorLimit")) || 50000),   // most elements in SVG / PDF
+  countKey: "", count: null,
+  scope: "shown",
+  attrs: localStorage.getItem("webdft.graphAttrs") !== "0",
+  legend: localStorage.getItem("webdft.imageLegend") !== "0",
+  caption: localStorage.getItem("webdft.imageCaption") !== "0",
+};
+
+function viewName() {
+  return state.view === "hles" ? "High-level event chain" : state.view === "path" ? "Event path" : "Full graph";
+}
+
+// Exported node and relationship indexes
+function exportSelection(scope) {
+  const s = state.s, vis = state.visible, shownEdge = shownEdgeFn();
+  const whole = scope === "whole";
+  let n = 0, m = 0;
+  for (let i = 0; i < s.n; i++) if (whole || !vis || vis[i]) n++;
+  for (let e = 0; e < s.m; e++) if (whole || shownEdge(e)) m++;
+  const nodes = new Uint32Array(n), edges = new Uint32Array(m);
+  for (let i = 0, k = 0; i < s.n; i++) if (whole || !vis || vis[i]) nodes[k++] = i;
+  for (let e = 0, k = 0; e < s.m; e++) if (whole || shownEdge(e)) edges[k++] = e;
+  return { nodes, edges, shownEdge };
+}
+
+function exportCounts(scope) {
+  const s = state.s;
+  if (scope === "whole") return { n: s.n, m: s.m };
+  const shownEdge = shownEdgeFn();
+  let m = 0;
+  for (let e = 0; e < s.m; e++) if (shownEdge(e)) m++;
+  return { n: shownCount(), m };
+}
+
+function exportColumns(nodes, edges, shownEdge, scope) {
+  const s = state.s, g = state.graph, t = state.times, cols = [];
+  const col = (name, of, type, kind, values, missing) => cols.push({ name, of, type, kind, values, ...(missing != null ? { missing } : {}) });
+  // start time (GEXF, Gephi timeline): events and high-level events from their own
+  // time, entities from the earliest exported event linked to them
+  if (xg.format === "gexf" && t) {
+    const { KIND_EVENT, KIND_HLE } = GraphFilters, inFile = new Uint8Array(s.n), ent = new Float64Array(s.n).fill(NaN);
+    for (const i of nodes) inFile[i] = 1;
+    for (const e of edges) {
+      const a = s.src[e], b = s.dst[e];
+      if (!inFile[a] || !inFile[b]) continue;
+      for (const [x, y] of [[a, b], [b, a]]) {
+        if (t.kind[x] !== KIND_EVENT || t.kind[y] === KIND_EVENT || t.kind[y] === KIND_HLE) continue;
+        const v = t.tMin[x];
+        if (Number.isFinite(v) && !(ent[y] <= v)) ent[y] = v;
+      }
+    }
+    col("start", "node", "f64", "start", Float64Array.from(nodes, (i) =>
+      (t.kind[i] === KIND_EVENT || t.kind[i] === KIND_HLE ? t.tMin[i] : ent[i])));
+  }
+  if (xg.attrs) {
+    const cur = g.getPointPositionsArray(), saved = state.positions, vis = state.visible, sign = spaceYSign(g);
+    const xy = (i, k) => {
+      const v = (!vis || vis[i]) && Number.isFinite(cur[2 * i + k]) ? cur[2 * i + k] : saved ? saved[2 * i + k] : NaN;
+      return k ? sign * v : v;          // y as on screen: down
+    };
+    col("x", "node", "f32", "double", Float32Array.from(nodes, (i) => xy(i, 0)));
+    col("y", "node", "f32", "double", Float32Array.from(nodes, (i) => xy(i, 1)));
+    const sizes = pointSizes();
+    col("size", "node", "f32", "double", Float32Array.from(nodes, (i) => sizes[i]));
+    const colors = pointColors(), byte = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+    col("color", "node", "u32", "color", Uint32Array.from(nodes, (i) =>
+      ((byte(colors[4 * i]) << 16) | (byte(colors[4 * i + 1]) << 8) | byte(colors[4 * i + 2])) >>> 0));
+    col("anomaly", "node", "u8", "boolean", Uint8Array.from(nodes, (i) => (s.nodeFlags[i] & FLAG.anomaly ? 1 : 0)));
+    col("detected", "node", "u8", "boolean", Uint8Array.from(nodes, (i) => (s.nodeFlags[i] & FLAG.detected ? 1 : 0)));
+    const cr = commResult();
+    if (cr) col("community", "node", "i32", "long", Int32Array.from(nodes, (i) => (cr.memb[i] >= 0 ? cr.memb[i] + 1 : 0)), 0);
+    const r = centResult();
+    if (r) {
+      const metric = (name, norm) => Float64Array.from(nodes, (i) => (r.pos[i] >= 0 ? r[name][r.pos[i]] * norm : NaN));
+      col("degree", "node", "f64", "long", metric("degree", 1));
+      col("degree_norm", "node", "f64", "double", metric("degree", r.norm.degree));
+      col("betweenness", "node", "f64", "double", metric("betweenness", 1));
+      col("betweenness_norm", "node", "f64", "double", metric("betweenness", r.norm.betweenness));
+      col("pagerank", "node", "f64", "double", metric("pagerank", 1));
+      col("closeness", "node", "f64", "double", metric("closeness", 1));
+      col("closeness_norm", "node", "f64", "double", metric("closeness", r.norm.closeness));
+    }
+    if (scope === "whole") {
+      col("shown", "node", "u8", "boolean", Uint8Array.from(nodes, (i) => (!vis || vis[i] ? 1 : 0)));
+      col("shown", "edge", "u8", "boolean", Uint8Array.from(edges, (e) => (shownEdge(e) ? 1 : 0)));
+    }
+  }
+  return cols;
+}
+
+function exportGraphInfo(scope, n, m) {
+  const s = state.s, info = {
+    case: state.db.replace(/^sigmadft-/, ""), database: state.db, scope: scope === "whole" ? "Whole case" : "Shown graph",
+    view: viewName(), exported_at: new Date().toISOString(), nodes: n, relationships: m,
+  };
+  if (!xg.attrs) return info;
+  Object.assign(info, { layout: LAYOUT_NAMES[lay.algo], color_mode: state.colorMode });
+  if (state.range) info.time_range = `${GraphFilters.formatTime(state.range[0])} - ${GraphFilters.formatTime(state.range[1])} UTC`;
+  if (state.keywords.length) info.keywords = state.keywords.join(", ");
+  const hiddenLabels = s.meta.labels.filter((l, k) => state.labelHidden && state.labelHidden[k]);
+  if (hiddenLabels.length) info.hidden_labels = hiddenLabels.join(", ");
+  const hiddenRels = s.meta.rel_types.filter((t) => !state.shownTypes.has(t));
+  if (hiddenRels.length) info.hidden_relationships = hiddenRels.join(", ");
+  const cr = commResult();
+  if (cr) Object.assign(info, { community_algorithm: algoName(cr.algo), community_count: cr.count, community_modularity: cr.modularity });
+  const r = centResult();
+  if (r) info.centrality = r.exact ? "exact" : `approx. (${r.samples} sampled sources)`;
+  return info;
+}
+
+// Request body of /api/graph-export (layout in webdft/graphexport.py)
+function packExport(head, nodes, edges, cols) {
+  head.node_count = nodes.length;
+  head.edge_count = edges.length;
+  head.columns = cols.map(({ values, ...c }) => c);
+  const hb = new TextEncoder().encode(JSON.stringify(head));
+  const pre = new DataView(new ArrayBuffer(12));
+  "SDGX".split("").forEach((ch, k) => pre.setUint8(k, ch.charCodeAt(0)));
+  pre.setUint32(4, 1, true);
+  pre.setUint32(8, hb.length, true);
+  const parts = [pre.buffer, hb];
+  let off = 12 + hb.length;
+  const pad = () => { const p = (8 - (off % 8)) % 8; if (p) parts.push(new Uint8Array(p)); off += p; };
+  pad();
+  for (const a of [nodes, edges, ...cols.map((c) => c.values)]) { parts.push(a); off += a.byteLength; pad(); }
+  return new Blob(parts, { type: "application/octet-stream" });
+}
+
+async function exportGraphFile() {
+  const { nodes, edges, shownEdge } = exportSelection(xg.scope);
+  const cols = exportColumns(nodes, edges, shownEdge, xg.scope);
+  const head = { db: state.db, built_at: state.s.meta.built_at, format: xg.format, scope: xg.scope,
+                 graph: exportGraphInfo(xg.scope, nodes.length, edges.length) };
+  const res = await fetch("api/graph-export", { method: "POST", headers: { "Content-Type": "application/octet-stream" },
+                                                 body: packExport(head, nodes, edges, cols) });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.detail || `HTTP ${res.status}`);
+  const a = document.createElement("a");
+  a.href = `api/export/${encodeURIComponent(out.token)}`;
+  a.download = out.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setStatus(`Downloading ${out.name} (${fmt(out.nodes)} nodes, ${fmt(out.relationships)} relationships): the file is written while it downloads.`);
+}
+
+// PNG: the cosmos.gl canvas as drawn, plus the node labels, the color legend and a caption
+async function exportPng() {
+  const canvas = $("graph").querySelector("canvas");
+  if (!canvas) throw new Error("no graph drawn");
+  const box = canvas.getBoundingClientRect(), k = canvas.width / box.width;
+  const out = document.createElement("canvas");
+  out.width = canvas.width;
+  out.height = canvas.height;
+  const c = out.getContext("2d");
+  c.drawImage(canvas, 0, 0);
+  const ink = cssVar("--ink"), soft = cssVar("--ink-soft"), bg = cssVar("--canvas");
+  const family = getComputedStyle(document.body).fontFamily;
+  const halo = (text, x, y) => {
+    c.lineJoin = "round";
+    c.lineWidth = 3 * k;
+    c.strokeStyle = bg;
+    c.strokeText(text, x, y);
+    c.fillText(text, x, y);
+  };
+  c.textBaseline = "middle";
+  for (const d of document.querySelectorAll("#labels .nlabel")) {
+    if (!d.textContent || getComputedStyle(d).display === "none") continue;
+    const r = d.getBoundingClientRect();
+    if (r.right < box.left || r.left > box.right || r.bottom < box.top || r.top > box.bottom) continue;
+    const cs = getComputedStyle(d);
+    c.font = `${cs.fontWeight} ${parseFloat(cs.fontSize) * k}px ${cs.fontFamily}`;
+    c.fillStyle = ink;
+    halo(d.textContent, (r.left - box.left) * k, (r.top - box.top + r.height / 2) * k);
+  }
+  if (xg.legend) {
+    const rows = [...document.querySelectorAll("#color-legend-list li")].map((li) => [
+      li.querySelector(".sw").style.background, li.children[1].textContent, li.querySelector(".n").textContent]);
+    const cr = state.colorMode === "community" && commResult();
+    const title = cr ? `Communities (${algoName(cr.algo)})` : state.colorMode === "anomaly" ? "Anomaly" : "Labels";
+    const lh = 18 * k, pad = 10 * k, fit = Math.max(2, Math.floor((out.height - 4 * pad) / lh) - 1);
+    const shown = rows.length > fit ? rows.slice(0, fit - 1).concat([[null, `… ${fmt(rows.length - fit + 1)} more`, ""]]) : rows;
+    c.font = `600 ${12 * k}px ${family}`;
+    let w = c.measureText(title).width;
+    c.font = `400 ${12 * k}px ${family}`;
+    for (const [, name, n] of shown) w = Math.max(w, 18 * k + c.measureText(shorten(name, 42)).width + 16 * k + c.measureText(n).width);
+    const W = w + 2 * pad, H = 2 * pad + lh * (shown.length + 1), x0 = out.width - W - pad, y0 = pad;
+    c.fillStyle = cssVar("--raised");
+    c.strokeStyle = cssVar("--line");
+    c.lineWidth = k;
+    c.beginPath();
+    c.roundRect(x0, y0, W, H, 6 * k);
+    c.fill();
+    c.stroke();
+    c.font = `600 ${12 * k}px ${family}`;
+    c.fillStyle = ink;
+    c.fillText(title, x0 + pad, y0 + pad + lh / 2);
+    c.font = `400 ${12 * k}px ${family}`;
+    shown.forEach(([color, name, n], j) => {
+      const y = y0 + pad + lh * (j + 1.5);
+      if (color) { c.fillStyle = color; c.beginPath(); c.arc(x0 + pad + 5 * k, y, 5 * k, 0, 2 * Math.PI); c.fill(); }
+      c.fillStyle = ink;
+      c.fillText(shorten(name, 42), x0 + pad + 18 * k, y);
+      c.fillStyle = soft;
+      c.textAlign = "right";
+      c.fillText(n, x0 + W - pad, y);
+      c.textAlign = "left";
+    });
+  }
+  if (xg.caption) {
+    const { n, m } = exportCounts("shown");
+    const when = new Date().toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+    c.font = `400 ${11 * k}px ${family}`;
+    c.fillStyle = soft;
+    halo(`SigmaDFT · ${state.db.replace(/^sigmadft-/, "")} · ${viewName()} · ${fmt(n)} nodes, ${fmt(m)} relationships · ${when}`,
+         10 * k, out.height - 12 * k);
+  }
+  const blob = await new Promise((ok) => out.toBlob(ok, "image/png"));
+  if (!blob) throw new Error("the image could not be made");
+  const name = `graph_${state.db.replace(/^sigmadft-/, "")}.png`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  setStatus(`Saved ${name} (${out.width} × ${out.height} px).`);
+}
+
+// ---- SVG / PDF: the picture is drawn again as vector shapes (static/graphimage.js,
+// shared with graph2web) from the positions, sizes and colors cosmos.gl uses. Every
+// node, relationship and label is one element of the file, so big pictures are
+// refused above a limit the user can change (xg.limit, default VECTOR_LIMIT).
+
+const VECTOR_LIMIT = 50000;
+
+function hexToRgb(hex) {
+  const s = String(hex).replace("#", ""), h = s.length === 3 ? s.split("").map((c) => c + c).join("") : s.slice(0, 6);
+  const n = parseInt(h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// A color with opacity, blended into the background (PDF has no transparency here)
+function blend(rgb01, alpha, bg) {
+  const c = (k) => Math.round(255 * rgb01[k] * alpha + bg[k] * (1 - alpha));
+  return `#${[0, 1, 2].map((k) => c(k).toString(16).padStart(2, "0")).join("")}`;
+}
+
+// Screen position + radius of the shown nodes (CSS px of the graph area), from
+// the camera's affine transform (three probes instead of one call per node)
+function projectShown() {
+  const g = state.graph, s = state.s, vis = state.visible, pos = g.getPointPositionsArray();
+  const o = g.spaceToScreenPosition([0, 0]), ex = g.spaceToScreenPosition([1000, 0]), ey = g.spaceToScreenPosition([0, 1000]);
+  const ax = [(ex[0] - o[0]) / 1000, (ex[1] - o[1]) / 1000], ay = [(ey[0] - o[0]) / 1000, (ey[1] - o[1]) / 1000];
+  const perUnit = g.spaceToScreenRadius(100) / 100;
+  const x = new Float64Array(s.n).fill(NaN), y = new Float64Array(s.n).fill(NaN), r = new Float64Array(s.n);
+  for (let i = 0; i < s.n; i++) {
+    if (vis && !vis[i]) continue;
+    const px = pos[2 * i], py = pos[2 * i + 1];
+    if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+    x[i] = o[0] + ax[0] * px + ay[0] * py;
+    y[i] = o[1] + ax[1] * px + ay[1] * py;
+    r[i] = perUnit * state.sizes[i] / 2;
+  }
+  return { x, y, r };
+}
+
+// What goes into the picture: node indexes, relationship pairs, positions (fitted
+// for "fit"), and the label room of the legend. No texts yet (for the count).
+function vectorLayout(area) {
+  const s = state.s, box = $("graph").querySelector("canvas").getBoundingClientRect();
+  const W = box.width, H = box.height, { x, y, r } = projectShown();
+  const nodes = [];
+  for (let i = 0; i < s.n; i++) {
+    if (!Number.isFinite(x[i])) continue;
+    if (area === "view" && (x[i] + r[i] < 0 || x[i] - r[i] > W || y[i] + r[i] < 0 || y[i] - r[i] > H)) continue;
+    nodes.push(i);
+  }
+  const pairs = [];
+  if ($("opt-links").checked) {
+    const links = buildLinks().links;
+    for (let k = 0; k < links.length; k += 2) {
+      const a = links[k], b = links[k + 1];
+      if (!Number.isFinite(x[a]) || !Number.isFinite(x[b])) continue;
+      if (area === "view" && (Math.max(x[a], x[b]) < 0 || Math.min(x[a], x[b]) > W
+                              || Math.max(y[a], y[b]) < 0 || Math.min(y[a], y[b]) > H)) continue;
+      pairs.push(a, b);
+    }
+  }
+  const labels = area === "view" ? $("labels").children.length : Math.min(LABEL_MAX, nodes.length);
+  return { W, H, x, y, r, nodes, pairs, labels, count: nodes.length + pairs.length / 2 + labels };
+}
+
+// Legend rows counted on the nodes of the picture, as the color mode shows them
+function vectorLegend(nodes, panel) {
+  const s = state.s, cr = state.colorMode === "community" && commResult();
+  let title, items;
+  if (cr) {
+    title = `Communities (${algoName(cr.algo)})`;
+    const dom = [...document.querySelectorAll("#color-legend-list li")].map((li) => [li.querySelector(".sw").style.background, li.children[1].textContent]);
+    const per = new Map();
+    for (const i of nodes) { const c = cr.memb[i]; const k = c < 0 ? "out" : c < COMM_COLORS ? c : "other"; per.set(k, (per.get(k) || 0) + 1); }
+    items = dom.map(([color, text]) => {
+      const m = /^C(\d+)/.exec(text), k = m ? Number(m[1]) - 1 : /^Other/.test(text) ? "other" : "out";
+      return { color, text, count: per.get(k) || 0 };
+    }).filter((it) => it.count);
+  } else if (state.colorMode === "anomaly") {
+    title = "Anomaly";
+    let a = 0;
+    for (const i of nodes) if (s.nodeFlags[i] & FLAG.anomaly) a++;
+    items = [{ color: T.palette[7], text: "Anomaly", count: a }, { color: T.other, text: "Not anomaly", count: nodes.length - a }].filter((it) => it.count);
+  } else {
+    title = "Labels";
+    const per = new Uint32Array(s.meta.labels.length);
+    for (const i of nodes) per[s.nodeLabel[i]]++;
+    items = s.meta.labels.map((l, k) => ({ color: labelColor(l), text: l, count: per[k] })).filter((it) => it.count)
+      .sort((p, q) => q.count - p.count);
+  }
+  return items.length ? { title, items, panel } : null;
+}
+
+async function vectorScene(area) {
+  const s = state.s, g = state.graph, L = vectorLayout(area);
+  if (L.count > xg.limit) throw new Error(`${fmt(L.count)} elements, more than the limit of ${fmt(xg.limit)}`);
+  const font = getComputedStyle(document.body).fontFamily, bg = hexToRgb(T.canvas), ink = cssVar("--ink");
+  const panel = { fill: cssVar("--raised"), line: cssVar("--line"), ink, soft: cssVar("--ink-soft") };
+  const legend = xg.legend ? vectorLegend(L.nodes, panel) : null;
+  const { x, y, r } = L;
+  const px = new Map(), py = new Map(), pr = new Map();
+  let scale = 1;
+  if (area === "fit" && L.nodes.length) {
+    // every shown node into the picture: padding 40 px + the largest radius, legend room on the right
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, rMax = 0;
+    for (const i of L.nodes) {
+      x0 = Math.min(x0, x[i]); x1 = Math.max(x1, x[i]); y0 = Math.min(y0, y[i]); y1 = Math.max(y1, y[i]); rMax = Math.max(rMax, r[i]);
+    }
+    const room = legend ? GraphImage.legendSize(legend, font) : null;
+    const usable = L.W - (room ? room.w + room.margin : 0);
+    const pad = 40;
+    scale = Math.min((usable - 2 * pad) / Math.max(x1 - x0 + 2 * rMax, 1), (L.H - 2 * pad) / Math.max(y1 - y0 + 2 * rMax, 1));
+    if (!Number.isFinite(scale) || scale <= 0) scale = 1;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    for (const i of L.nodes) { px.set(i, usable / 2 + (x[i] - cx) * scale); py.set(i, L.H / 2 + (y[i] - cy) * scale); pr.set(i, Math.max(r[i] * scale, 0.5)); }
+  } else {
+    for (const i of L.nodes) { px.set(i, x[i]); py.set(i, y[i]); pr.set(i, Math.max(r[i], 0.5)); }
+  }
+  const X = (i) => (px.has(i) ? px.get(i) : x[i]), Y = (i) => (py.has(i) ? py.get(i) : y[i]), R = (i) => (pr.has(i) ? pr.get(i) : r[i] * scale);
+  // what cosmos.gl greys out: everything but the highlighted nodes (selection, neighbours)
+  const cfg = g.config || {}, hl = cfg.highlightedPointIndices ? new Set(cfg.highlightedPointIndices) : null;
+  const focus = cfg.focusedPointIndex;
+  const big = s.n > LARGE_NODES, edgeRgb = hexToRgb(T.edge).map((v) => v / 255);
+  const edgeOn = blend(edgeRgb, big ? 0.25 : 0.6, bg), edgeOff = blend(edgeRgb, 0.04, bg);
+  const edges = [];
+  for (let k = 0; k < L.pairs.length; k += 2) {
+    const a = L.pairs[k], b = L.pairs[k + 1];
+    edges.push({ x1: X(a), y1: Y(a), x2: X(b), y2: Y(b), r2: R(b), thickness: big ? 0.5 : 1,
+                 color: hl && !(hl.has(a) && hl.has(b)) ? edgeOff : edgeOn });
+  }
+  const colors = pointColors();
+  const nodes = L.nodes.map((i) => {
+    const a = colors[4 * i + 3] * (hl && !hl.has(i) ? 0.12 : 1);
+    return { x: X(i), y: Y(i), r: R(i), color: blend([colors[4 * i], colors[4 * i + 1], colors[4 * i + 2]], a, bg),
+             border: i === focus ? { color: ink, ratio: 0.18 } : null };
+  });
+  // labels: as shown now (view), or chosen again for the fitted picture as the
+  // page does (selected node first, then the most connected, 4 px or a hub, no overlap)
+  const labels = [];
+  if (area === "view") {
+    const cbox = $("graph").querySelector("canvas").getBoundingClientRect();
+    for (const d of $("labels").children) {
+      const rr = d.getBoundingClientRect(), sel = d.classList.contains("sel");
+      labels.push({ text: d.textContent, x: rr.left - cbox.left, y: rr.top - cbox.top + LABEL_H / 2 + 4, color: ink, size: 12,
+                    weight: sel ? 700 : 400, box: null });
+    }
+  } else if (state.labelMode !== "off") {
+    const order = [...L.nodes].sort((p, q) => degree(q) - degree(p) || p - q);
+    const hubs = new Set(order.slice(0, LABEL_HUBS));
+    let cand = order.filter((i) => R(i) >= LABEL_MIN_R || hubs.has(i)).slice(0, 400);
+    if (state.selected != null && px.has(state.selected)) cand = [state.selected, ...cand.filter((i) => i !== state.selected)];
+    const names = await fetchCaptions(cand);
+    const placed = [];
+    cand.forEach((i, k) => {
+      if (placed.length >= LABEL_MAX) return;
+      const forced = i === state.selected, text = shorten(names[k], LABEL_CHARS), w = labelWidth(text);
+      const bx = X(i) + R(i) + 3, by = Y(i) - LABEL_H / 2, G = LABEL_GAP;
+      if (bx > L.W || by > L.H || by + LABEL_H < 0) return;
+      if (!forced && placed.some((b) => bx < b.x + b.w + G && bx + w + G > b.x && by < b.y + LABEL_H + G && by + LABEL_H + G > b.y)) return;
+      placed.push({ x: bx, y: by, w });
+      labels.push({ text, x: bx, y: by + LABEL_H / 2 + 4, color: ink, size: 12, weight: forced ? 700 : 400, box: null });
+    });
+  }
+  const { n, m } = exportCounts("shown");
+  const when = new Date().toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+  return {
+    width: L.W, height: L.H, background: T.canvas, font, edges, nodes, labels, legend,
+    caption: xg.caption ? { text: `SigmaDFT · ${state.db.replace(/^sigmadft-/, "")} · ${viewName()} · ${fmt(n)} nodes, ${fmt(m)} relationships · ${when}`,
+                            color: cssVar("--ink-soft"), size: 11 } : null,
+    elements: nodes.length + edges.length + labels.length,
+  };
+}
+
+async function exportVector() {
+  const scene = await vectorScene(xg.area);
+  const name = `graph_${state.db.replace(/^sigmadft-/, "")}.${xg.format}`;
+  const blob = xg.format === "svg" ? new Blob([GraphImage.svg(scene)], { type: "image/svg+xml" })
+    : await GraphImage.pdf(scene, { title: `SigmaDFT graph: ${state.db.replace(/^sigmadft-/, "")}`,
+                                    subject: `${viewName()}: ${fmt(scene.nodes.length)} nodes, ${fmt(scene.edges.length)} relationships` });
+  saveBlob(blob, name);
+  setStatus(`Saved ${name} (${fmt(scene.nodes.length)} nodes, ${fmt(scene.edges.length)} relationships, ${fmt(scene.labels.length)} labels, ${Math.max(1, Math.round(blob.size / 1024))} KB).`);
+}
+
+function saveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+function renderGraphExport() {
+  if (!state.s) return;
+  const image = xg.format === "png" || xg.format === "svg" || xg.format === "pdf", vector = image && xg.format !== "png";
+  for (const b of document.querySelectorAll("[data-xg-format]")) b.setAttribute("aria-pressed", String(b.dataset.xgFormat === xg.format));
+  const shown = exportCounts("shown"), whole = exportCounts("whole");
+  for (const b of document.querySelectorAll("[data-xg-scope]")) {
+    const c = b.dataset.xgScope === "whole" ? whole : shown;
+    b.setAttribute("aria-pressed", String(b.dataset.xgScope === xg.scope));
+    b.textContent = `${b.dataset.xgScope === "whole" ? "Whole case" : "Shown graph"} (${fmt(c.n)})`;
+  }
+  $("xg-scope-row").hidden = $("xg-attrs-row").hidden = image;
+  $("xg-image-opts").hidden = !image;
+  $("xg-attrs").checked = xg.attrs;
+  $("xg-legend").checked = xg.legend;
+  $("xg-caption").checked = xg.caption;
+  $("xg-area-row").hidden = $("xg-limit-row").hidden = !vector;
+  for (const b of document.querySelectorAll("[data-xg-area]")) b.setAttribute("aria-pressed", String(b.dataset.xgArea === xg.area));
+  if (document.activeElement !== $("xg-limit")) $("xg-limit").value = xg.limit;
+  $("xg-sub").classList.remove("warn");
+  if (vector) {
+    // elements of the picture (nodes, relationships, labels), counted once per view
+    const key = `${xg.area}|${state.visible ? shown.n : "all"}|${shown.m}|${state.colorMode}|${$("labels").children.length}`;
+    if (xg.countKey !== key) { xg.count = vectorLayout(xg.area).count; xg.countKey = key; }
+    const over = xg.count > xg.limit;
+    $("xg-sub").textContent = (xg.area === "view" ? "What the graph area shows now (zoom, rotation, labels)" : "Every shown node, fitted into the picture") +
+      `, as vector shapes: ${fmt(xg.count)} elements (nodes, relationships, labels), limit ${fmt(xg.limit)}.` +
+      (over ? " Too many: filter or zoom in, use PNG, or raise the limit (big files open slowly)." : "");
+    $("xg-sub").classList.toggle("warn", over);
+    $("btn-xg-download").disabled = over;
+    return;
+  }
+  const c = xg.scope === "whole" ? whole : shown;
+  const canvas = $("graph").querySelector("canvas");
+  $("xg-sub").textContent = image
+    ? `What the graph area shows now (zoom, rotation, labels), at screen resolution${canvas ? ` (${canvas.width} × ${canvas.height} px)` : ""}.`
+    : `${fmt(c.n)} nodes and ${fmt(c.m)} relationships with every Neo4j property` +
+      (xg.scope === "whole" ? ", filters ignored (shown = passes the filters)" : ", as filtered") +
+      (xg.format === "gexf" ? "; start times for the Gephi timeline" : "") +
+      (xg.attrs ? "; plus position, size, color and the analysis results." : ".") +
+      (c.n > BIG_EXPORT ? " The file is written while it downloads." : "");
+  $("btn-xg-download").disabled = !image && !c.n;
+}
+
+function openGraphExport() {
+  if (!state.s) return;
+  xg.countKey = "";
+  $("xg-result").textContent = "";
+  $("xg-result").className = "db-result";
+  $("btn-xg-download").textContent = "Download";
+  renderGraphExport();
+  $("graph-export-dialog").showModal();
+}
+
+async function downloadGraph() {
+  const btn = $("btn-xg-download");
+  btn.disabled = true;
+  btn.textContent = "Preparing…";
+  try {
+    if (xg.format === "png") await exportPng();
+    else if (xg.format === "svg" || xg.format === "pdf") await exportVector();
+    else await exportGraphFile();
+    $("graph-export-dialog").close();
+  } catch (e) {
+    $("xg-result").textContent = `Export failed: ${e.message}`;
+    $("xg-result").className = "db-result error";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Download";
+  }
+}
+
+function bindGraphExport() {
+  $("btn-export-graph").addEventListener("click", openGraphExport);
+  $("btn-xg-cancel").addEventListener("click", () => $("graph-export-dialog").close());
+  $("btn-xg-download").addEventListener("click", downloadGraph);
+  for (const b of document.querySelectorAll("[data-xg-format]")) b.addEventListener("click", (e) => {
+    e.preventDefault();
+    xg.format = b.dataset.xgFormat;
+    localStorage.setItem("webdft.graphFormat", xg.format);
+    renderGraphExport();
+  });
+  for (const b of document.querySelectorAll("[data-xg-scope]")) b.addEventListener("click", (e) => {
+    e.preventDefault();
+    xg.scope = b.dataset.xgScope;
+    renderGraphExport();
+  });
+  for (const b of document.querySelectorAll("[data-xg-area]")) b.addEventListener("click", (e) => {
+    e.preventDefault();
+    xg.area = b.dataset.xgArea;
+    localStorage.setItem("webdft.imageArea", xg.area);
+    renderGraphExport();
+  });
+  $("xg-limit").addEventListener("input", () => {
+    const v = Math.round(Number($("xg-limit").value));
+    const ok = Number.isFinite(v) && v >= 1000;
+    $("xg-limit").classList.toggle("invalid", !ok);
+    if (!ok) return;
+    xg.limit = v;
+    localStorage.setItem("webdft.vectorLimit", String(v));
+    renderGraphExport();
+  });
+  $("xg-limit").addEventListener("change", () => { $("xg-limit").classList.remove("invalid"); $("xg-limit").value = xg.limit; });
+  for (const [id, key, store] of [["xg-attrs", "attrs", "webdft.graphAttrs"], ["xg-legend", "legend", "webdft.imageLegend"],
+                                   ["xg-caption", "caption", "webdft.imageCaption"]]) {
+    $(id).addEventListener("change", () => {
+      xg[key] = $(id).checked;
+      localStorage.setItem(store, xg[key] ? "1" : "0");
+      renderGraphExport();
+    });
+  }
+}
+
 function bind() {
   bindCasePicker();
+  bindGraphExport();
   $("link-cap").textContent = fmt(LINK_CAP);
   $("stage").addEventListener("mousemove", (e) => { mouse = { x: e.clientX, y: e.clientY }; });
   $("btn-layout").addEventListener("click", () => {
