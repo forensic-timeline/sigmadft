@@ -434,3 +434,7 @@ button.mini { padding: 0 7px; font-size: 11.5px; line-height: 17px; }
 .graph-row { flex-direction: column; align-items: stretch; gap: 4px; }
 .graph-row .seg { display: flex; width: 100%; }
 .graph-row .seg button { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; font-size: 12px; }
+/* Layout: label above, the select across the panel width */
+.graph-row select { width: 100%; box-sizing: border-box; font-size: 12px; padding: 3px 6px;
+  border: 1px solid var(--line); border-radius: 4px; }
+#layout-opts-h[hidden], #layout-opts-c[hidden] { display: none; }

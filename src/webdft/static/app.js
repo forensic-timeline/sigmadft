@@ -163,15 +163,21 @@ async function fetchStructure(db) {
 
 // ---------------------------------------------------------------- arrays for cosmos.gl
 
-function buildLinks() {
+// Relationship i is shown: its type is on (or the view needs it) and both ends are shown
+function shownEdgeFn() {
   const s = state.s, vis = state.visible;
   const keep = new Uint8Array(s.meta.rel_types.length);
   s.meta.rel_types.forEach((t, i) => {
     keep[i] = state.shownTypes.has(t) || (state.view === "hles" && t === "FOLLOWED_BY") ? 1 : 0;
   });
   const pathEdges = state.view === "path" ? pathS.edgeMask : null;
-  const shown = pathEdges ? (i) => pathEdges[i] && (!vis || (vis[s.src[i]] && vis[s.dst[i]]))
+  return pathEdges ? (i) => pathEdges[i] && (!vis || (vis[s.src[i]] && vis[s.dst[i]]))
     : (i) => keep[s.type[i]] && (!vis || (vis[s.src[i]] && vis[s.dst[i]]));
+}
+
+function buildLinks() {
+  const s = state.s;
+  const shown = shownEdgeFn();
   const deg = new Uint32Array(s.n);
   for (let i = 0; i < s.m; i++) if (shown(i)) { deg[s.src[i]]++; deg[s.dst[i]]++; }
   const seen = new Uint32Array(s.n);
@@ -368,7 +374,11 @@ async function openCase(db) {
   renderTypes();
   showLoader("Drawing…");
   await new Promise((r2) => setTimeout(r2, 0));
+  lay.forcePos = null;
+  lay.token++;
+  lay.busy = false;
   const drawn = draw();
+  if (lay.algo !== "force") state.graph.pause();     // the chosen layout is computed below
   hideLoader();
   renderAnalysis();
   setStatus(`${db}: ${(buf.byteLength / 1e6).toFixed(1)} MB in ${secs(tDown)}, ` +
@@ -376,7 +386,8 @@ async function openCase(db) {
             (large ? ". Large case: sequence relationships are off and relationships are not drawn (Display)." : "."));
   renderChips();
   $("search").disabled = false;
-  loadTimes(db, s);
+  const timesLoaded = loadTimes(db, s);
+  if (lay.algo !== "force") timesLoaded.then(() => { if (state.s === s) runLayoutAlgo(); });
 }
 
 function draw() {
@@ -428,8 +439,10 @@ function draw() {
       if (!d || d.i == null || !d.moved) return;
       state.justDragged = true;                  // the click that ends a drag does not select
       setTimeout(() => { state.justDragged = false; }, 0);
-      if (d.group) pinNodes([d.i, ...d.group]);
-      else pinNode(d.i, true);
+      if (lay.algo === "force") {                // pins only matter while the force layout runs
+        if (d.group) pinNodes([d.i, ...d.group]);
+        else pinNode(d.i, true);
+      }
       refreshLabelSample();
     },
     onBackgroundClick: (e) => {
@@ -505,8 +518,11 @@ function fitShown(duration = 500) {
 document.addEventListener("visibilitychange", () => autoFit(0));
 
 function renderLayoutButton() {
-  $("btn-layout").disabled = !state.graph || state.contextLost;
-  $("btn-layout").textContent = state.simRunning ? "Pause layout" : "Run layout";
+  $("btn-layout").disabled = !state.graph || state.contextLost || lay.busy;
+  $("btn-layout").textContent = lay.algo !== "force" ? (lay.busy ? "Computing layout…" : "Run layout")
+    : state.simRunning ? "Pause layout" : "Run layout";
+  $("btn-layout").title = lay.algo !== "force" ? `Compute the ${LAYOUT_NAMES[lay.algo]} layout again for the shown nodes`
+    : "Run or pause the force-directed layout (GPU)";
   syncFpsMonitor();
 }
 
@@ -562,7 +578,7 @@ function renderColorLegend() {
   const gOpen = localStorage.getItem("webdft.graphPanelOpen") !== "0";
   $("graph-panel-body").hidden = !gOpen;
   $("btn-graph-panel").setAttribute("aria-expanded", String(gOpen));
-  $("graph-panel-sub").textContent = gOpen ? "" : `color by ${state.colorMode}`;
+  $("graph-panel-sub").textContent = gOpen ? "" : `color by ${state.colorMode} · ${LAYOUT_NAMES[lay.algo].toLowerCase()}`;
   if (!s) { el.hidden = true; return; }
   const vis = state.visible, open = localStorage.getItem("webdft.legendOpen") !== "0";
   let rows, n = 0;
@@ -1170,6 +1186,245 @@ function renderReconstruct(detected, busy) {
   $("reconstruct-status").textContent = status;
 }
 
+// ---------------------------------------------------------------- layouts
+// Graph panel > Layout: Force-directed (cosmos.gl's GPU simulation, as before),
+// Hierarchical, Circular, Spectral and Dimension reduction (PivotMDS) (static/layouts.js, the rules of graph2web, in a
+// Web Worker). A static layout is computed on the shown nodes and relationships
+// (hub relationships included), the simulation is paused, cosmos.gl animates
+// the nodes to their place (case <= LARGE_NODES) and the view is fitted.
+// The force positions are kept when leaving Force-directed and given back when
+// coming back, without running the simulation again. Run layout = compute the
+// static layout again (after a filter change, another BFS root). Dragging in a
+// static layout moves a node for the moment only (no pin), as graph2web.
+
+const LAYOUT_NAMES = { force: "Force-directed", hierarchical: "Hierarchical", circular: "Circular",
+                       spectral: "Spectral", reduction: "Dimension reduction" };
+const LAYOUT_SPACE = 3600;           // a static layout fits in this square of cosmos.gl's space (4096)
+const LAYOUT_GAP = 25;               // space units between neighbouring nodes of a static layout (node size 2-28)
+const lay = (() => {
+  let opts = {};
+  try { opts = JSON.parse(localStorage.getItem("webdft.layoutOpts") || "{}") || {}; } catch (_) { opts = {}; }
+  const algo = localStorage.getItem("webdft.layout");
+  return {
+    algo: algo in LAYOUT_NAMES ? algo : "force",
+    opts: { layering: ["role", "bfs", "time"].includes(opts.layering) ? opts.layering : "role",
+            direction: opts.direction === "lr" ? "lr" : "tb",
+            order: ["label", "community", "time"].includes(opts.order) ? opts.order : "label" },
+    forcePos: null, forceRot: 0, worker: null, token: 0, busy: false,
+  };
+})();
+
+// Space y axis down (as the screen) = 1, up = -1
+function spaceYSign(g) {
+  const p0 = g.spaceToScreenPosition([2048, 2048]), p1 = g.spaceToScreenPosition([2048, 2049]);
+  return p1[1] > p0[1] ? 1 : -1;
+}
+
+function layoutDuration() {
+  return state.s.n > LARGE_NODES || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 600;
+}
+
+// Hand cosmos.gl positions for every node (hidden ones NaN), animated
+function placePositions(duration) {
+  const g = state.graph, s = state.s, vis = state.visible;
+  const pos = new Float32Array(state.positions);
+  if (vis) for (let i = 0; i < s.n; i++) if (!vis[i]) pos[2 * i] = pos[2 * i + 1] = NaN;
+  if (state.simRunning) g.pause();
+  g.setPointPositions(pos, true);
+  g.render(undefined, duration);
+  state.userMoved = false;
+  setTimeout(() => {
+    if (state.graph !== g) return;
+    fitShown(400);
+    updateLabelTrack();
+    refreshLabelSample();
+  }, duration + 30);
+}
+
+// Keep the current positions of the shown nodes in state.positions
+function savePositions() {
+  const g = state.graph, s = state.s, vis = state.visible;
+  const cur = g.getPointPositionsArray(), saved = state.positions;
+  for (let i = 0; i < s.n; i++) {
+    if (vis && !vis[i]) continue;
+    saved[2 * i] = cur[2 * i];
+    saved[2 * i + 1] = cur[2 * i + 1];
+  }
+}
+
+// Run the chosen layout on the current view: force = restart the simulation
+function relayout() {
+  const g = state.graph;
+  if (!g) return;
+  if (lay.algo === "force") { state.userMoved = false; g.start(1); fitShown(400); }
+  else runLayoutAlgo();
+}
+
+async function runLayoutAlgo(fromForce = false) {
+  const g = state.graph, s = state.s;
+  if (!g || !s || lay.algo === "force") return;
+  const algo = lay.algo, opts = { ...lay.opts }, token = ++lay.token;
+  const vis = state.visible;
+  // compact subgraph of the shown nodes and relationships
+  const ids = [], local = new Int32Array(s.n).fill(-1);
+  for (let i = 0; i < s.n; i++) if (!vis || vis[i]) { local[i] = ids.length; ids.push(i); }
+  const n = ids.length;
+  if (!n) return;
+  const shown = shownEdgeFn();
+  let m = 0;
+  for (let e = 0; e < s.m; e++) if (shown(e)) m++;
+  const src = new Uint32Array(m), dst = new Uint32Array(m);
+  for (let e = 0, k = 0; e < s.m; e++) if (shown(e)) { src[k] = local[s.src[e]]; dst[k++] = local[s.dst[e]]; }
+  const rankOf = s.meta.labels.map((l) => { const r = LABEL_ORDER.indexOf(l); return r < 0 ? LABEL_ORDER.length : r; });
+  const actorOf = s.meta.labels.map((l) => (l === "IPAddress" || l === "User" ? 1 : 0));
+  const rank = new Uint8Array(n), kind = new Uint8Array(n), actor = new Uint8Array(n), time = new Float64Array(n);
+  const tMin = state.times ? state.times.tMin : null, cr = commResult();
+  const comm = algo === "circular" && opts.order === "community" && cr ? new Int32Array(n) : null;
+  ids.forEach((i, k) => {
+    const l = s.nodeLabel[i];
+    rank[k] = rankOf[l];
+    actor[k] = actorOf[l];
+    kind[k] = state.lkind[i];
+    time[k] = tMin ? tMin[i] : NaN;
+    if (comm) comm[k] = cr.memb[i];
+  });
+  const root = state.selected != null && local[state.selected] >= 0 ? local[state.selected] : -1;
+  const input = { n, src, dst, rank, kind, actor, time, comm, root };
+
+  lay.busy = true;
+  renderLayoutButton();
+  const big = s.n > LARGE_NODES;
+  if (big) showLoader(`Computing the ${LAYOUT_NAMES[algo].toLowerCase()} layout…`);
+  setStatus(`Computing the ${LAYOUT_NAMES[algo].toLowerCase()} layout of ${fmt(n)} nodes…`);
+  const t0 = performance.now();
+  let xy;
+  try {
+    if (!lay.worker) lay.worker = new Worker("static/layouts.js");
+    xy = await new Promise((resolve, reject) => {
+      lay.worker.onmessage = (e) => {
+        if (e.data.token !== lay.token) return;
+        if (e.data.error) reject(new Error(e.data.error)); else resolve(e.data.xy);
+      };
+      lay.worker.onerror = (e) => reject(new Error(e.message || "layout worker failed"));
+      lay.worker.postMessage({ algo, input, opts, token }, [src.buffer, dst.buffer]);
+    });
+  } catch (e) {
+    if (token === lay.token) {
+      lay.busy = false;
+      renderLayoutButton();
+      if (big) hideLoader();
+      setStatus(`Layout failed: ${e.message}`, true);
+    }
+    return;
+  }
+  if (token !== lay.token || state.graph !== g) return;
+  const tCalc = performance.now() - t0;
+  if (big) showLoader("Placing the nodes…");
+  await new Promise((r) => setTimeout(r, 0));
+  if (token !== lay.token || state.graph !== g) return;
+
+  // leaving Force-directed: keep its positions to give them back later
+  if (fromForce && !lay.forcePos) {
+    savePositions();
+    lay.forcePos = new Float32Array(state.positions);
+    lay.forceRot = state.rotation;
+  }
+  // fit the layout (y down) in the space square, turned by the current rotation
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let k = 0; k < n; k++) {
+    const x = xy[2 * k], y = xy[2 * k + 1];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  const ext = Math.max(x1 - x0, y1 - y0, 1e-9);
+  // 10 layout units between nodes = LAYOUT_GAP in space (about 2-3 node sizes), less when it would not fit
+  const scale = Math.min(LAYOUT_SPACE / ext, LAYOUT_GAP / 10);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, ys = spaceYSign(g);
+  const t = ys * state.rotation * Math.PI / 180, cos = Math.cos(t), sin = Math.sin(t);
+  const out = state.positions;
+  for (let k = 0; k < n; k++) {
+    const dx = (xy[2 * k] - cx) * scale, dy = (xy[2 * k + 1] - cy) * scale * ys;
+    out[2 * ids[k]] = 2048 + dx * cos - dy * sin;
+    out[2 * ids[k] + 1] = 2048 + dx * sin + dy * cos;
+  }
+  placePositions(layoutDuration());
+  lay.busy = false;
+  renderLayoutButton();
+  if (big) hideLoader();
+  setStatus(`${LAYOUT_NAMES[algo]} layout of ${fmt(n)} nodes and ${fmt(m)} relationships in ${secs(tCalc)}` +
+            (algo === "hierarchical" && opts.layering === "bfs" ? ` (root: ${root >= 0 ? "the selected node" : "the most connected actor"})` : "") +
+            (algo === "circular" && opts.order === "community" && !cr ? " (no community result: run Analysis > Community detection)" : "") + ".");
+}
+
+// Back to Force-directed: the kept force positions (turned by the rotation made since)
+function restoreForce() {
+  const g = state.graph, s = state.s;
+  lay.token++;
+  lay.busy = false;
+  if (!g || !s) { renderLayoutButton(); return; }
+  if (!lay.forcePos) {               // the case opened in another layout: run the simulation
+    renderLayoutButton();
+    relayout();
+    setStatus("Force-directed layout: the simulation runs from the current positions.");
+    return;
+  }
+  const saved = lay.forcePos, out = state.positions;
+  const d = state.rotation - lay.forceRot;
+  if (d) {
+    const ys = spaceYSign(g), t = ys * d * Math.PI / 180, cos = Math.cos(t), sin = Math.sin(t);
+    const box = $("graph"), c = g.screenToSpacePosition([box.clientWidth / 2, box.clientHeight / 2]);
+    for (let i = 0; i < s.n; i++) {
+      const dx = saved[2 * i] - c[0], dy = saved[2 * i + 1] - c[1];
+      out[2 * i] = c[0] + dx * cos - dy * sin;
+      out[2 * i + 1] = c[1] + dx * sin + dy * cos;
+    }
+  } else out.set(saved);
+  lay.forcePos = null;
+  placePositions(layoutDuration());
+  renderLayoutButton();
+  setStatus("Force-directed layout: positions as they were. Run layout runs the simulation again.");
+}
+
+function setLayoutAlgo(algo) {
+  if (!(algo in LAYOUT_NAMES)) return;
+  const prev = lay.algo;
+  lay.algo = algo;
+  localStorage.setItem("webdft.layout", algo);
+  renderLayoutPanel();
+  if (!state.graph || prev === algo) { renderLayoutButton(); return; }
+  if (algo === "force") restoreForce();
+  else runLayoutAlgo(prev === "force");
+}
+
+function setLayoutOpt(name, value) {
+  lay.opts[name] = value;
+  localStorage.setItem("webdft.layoutOpts", JSON.stringify(lay.opts));
+  renderLayoutPanel();
+  if (state.graph && lay.algo !== "force") runLayoutAlgo();
+}
+
+function renderLayoutPanel() {
+  $("layout-algo").value = lay.algo;
+  // hover help = the use of the chosen layout (the option texts)
+  $("layout-algo").title = $("layout-algo").selectedOptions[0].title;
+  $("layout-opts-h").hidden = lay.algo !== "hierarchical";
+  $("layout-opts-c").hidden = lay.algo !== "circular";
+  document.querySelectorAll("[data-layout-opt]").forEach((b) => {
+    b.setAttribute("aria-pressed", String(lay.opts[b.dataset.layoutOpt] === b.dataset.value));
+  });
+  const commBtn = document.querySelector('[data-layout-opt="order"][data-value="community"]');
+  if (commBtn) commBtn.disabled = !commResult();
+  renderColorLegend();
+}
+
+function bindLayouts() {
+  $("layout-algo").addEventListener("change", (e) => setLayoutAlgo(e.target.value));
+  document.querySelectorAll("[data-layout-opt]").forEach((b) => b.addEventListener("click", () => {
+    if (lay.opts[b.dataset.layoutOpt] !== b.dataset.value) setLayoutOpt(b.dataset.layoutOpt, b.dataset.value);
+  }));
+  renderLayoutPanel();
+}
+
 // ---- views: a part of the graph shown on its own (banner + Back to full graph).
 // "hles" = high-level event chain (as graph2web): only the HLE nodes and their
 // FOLLOWED_BY, laid out again; the other filters (time, keyword) still apply.
@@ -1180,8 +1435,7 @@ async function setView(view) {
   renderViewBanner();
   $("btn-hle-show").setAttribute("aria-pressed", String(view === "hles"));
   state.userMoved = false;          // auto-fit follows the new layout
-  const g = state.graph;
-  if (g) { g.start(1); fitShown(400); }
+  relayout();
 }
 
 function renderViewBanner() {
@@ -2038,7 +2292,8 @@ async function downloadActors() {
 const COMM_COLORS = 8;
 const comm = {
   result: null, busy: false, level: 0, error: "", worker: null, token: 0,
-  algo: localStorage.getItem("webdft.community") || "louvain",
+  algo: ({ louvain: 1, leiden: 1, labelprop: 1, infomap: 1, components: 1 })[localStorage.getItem("webdft.community")]
+    ? localStorage.getItem("webdft.community") : "louvain",
   resolution: Number(localStorage.getItem("webdft.communityRes")) || 1,
   actorOnly: localStorage.getItem("webdft.communityActor") !== "0",
 };
@@ -2104,7 +2359,7 @@ function runCommunities() {
       if (h < 0 || actor > hubActor[c] || (actor === hubActor[c] && degree(i) > degree(h))) { hubs[c] = i; hubActor[c] = actor; }
     }
     await fetchProps([...hubs].filter((i) => i >= 0)).catch(() => {});
-    comm.result = { db, built, signature, algo, resolution, actorOnly, memb, count: r.count, modularity: r.modularity,
+    comm.result = { db, built, signature, algo, resolution, actorOnly, memb, count: r.count, modularity: r.modularity, detail: r.detail || "",
                     nodes: r.nodes, relationships: r.relationships, sizes: order.map((c) => size[c]), hubs,
                     ms: Math.round(performance.now() - t0) };
     comm.busy = false;
@@ -2115,13 +2370,18 @@ function runCommunities() {
   comm.worker.postMessage({ n: idx.length, src, dst, algo, resolution, token }, [src.buffer, dst.buffer]);
 }
 
-const algoName = (a) => (a === "leiden" ? "Leiden" : "Louvain");
+const ALGO_NAMES = { louvain: "Louvain", leiden: "Leiden", labelprop: "Label Propagation", infomap: "Infomap",
+                     components: "Connected components" };
+const algoName = (a) => ALGO_NAMES[a] || "Louvain";
+const usesResolution = (a) => a === "louvain" || a === "leiden";
 
 function renderCommunityStep() {
   const r = commResult();
   $("step-community").classList.toggle("done", !!r);
   $("community-algo").value = comm.algo;
+  $("community-algo").title = $("community-algo").selectedOptions[0].title;   // hover help = the chosen algorithm
   $("community-res").value = String(comm.resolution);
+  $("community-res").disabled = !usesResolution(comm.algo);      // only Louvain and Leiden have a resolution
   $("opt-community-actor").checked = comm.actorOnly;
   $("btn-community").disabled = !state.s || comm.busy;
   $("btn-community").textContent = comm.busy ? "Running…" : r ? "Run again" : "Run";
@@ -2129,12 +2389,14 @@ function renderCommunityStep() {
   $("btn-community-color").setAttribute("aria-pressed", String(state.colorMode === "community"));
   const seg = document.querySelector('[data-color="community"]');
   if (seg) seg.disabled = !r;
+  const layComm = document.querySelector('[data-layout-opt="order"][data-value="community"]');
+  if (layComm) layComm.disabled = !r;
   const stale = r && !comm.busy && r.signature !== commSignature();
   const status = $("community-status");
   status.classList.toggle("error", !!comm.error);
-  status.textContent = comm.busy ? `Running ${algoName(comm.algo)}…${comm.level ? ` level ${comm.level}` : ""}`
+  status.textContent = comm.busy ? `Running ${algoName(comm.algo)}…${comm.level ? ` step ${comm.level}` : ""}`
     : comm.error ? comm.error
-    : r ? `${fmt(r.count)} communities (${algoName(r.algo)}, resolution ${r.resolution}), modularity ${r.modularity.toFixed(3)}, ` +
+    : r ? `${fmt(r.count)} communities (${algoName(r.algo)}${usesResolution(r.algo) ? `, resolution ${r.resolution}` : ""}${r.detail ? `, ${r.detail}` : ""}), modularity ${r.modularity.toFixed(3)}, ` +
           `${fmt(r.nodes)} nodes, ${fmt(r.relationships)} relationships, ${secs(r.ms)}.${stale ? " The shown graph changed: Run again." : ""}`
     : "Groups of nodes that are more linked to each other than to the rest of the shown graph.";
 }
@@ -2169,7 +2431,8 @@ function communityLegend() {
 }
 
 function bindCommunity() {
-  $("community-algo").addEventListener("change", (e) => { comm.algo = e.target.value; localStorage.setItem("webdft.community", comm.algo); });
+  $("community-algo").addEventListener("change", (e) => { comm.algo = e.target.value; localStorage.setItem("webdft.community", comm.algo);
+    e.target.title = e.target.selectedOptions[0].title; renderCommunityStep(); });
   $("community-res").addEventListener("change", (e) => {
     const v = Math.min(3, Math.max(0.1, Number(e.target.value) || 1));
     comm.resolution = Math.round(v * 10) / 10;
@@ -3210,10 +3473,12 @@ function bind() {
   $("btn-layout").addEventListener("click", () => {
     const g = state.graph;
     if (!g) return;
+    if (lay.algo !== "force") { runLayoutAlgo(); return; }
     if (state.simRunning) g.pause();
     else if (g.progress > 0 && g.progress < 1) g.unpause();
     else g.start(1);
   });
+  bindLayouts();
   const zoomBy = (f) => {
     if (!state.graph) return;
     state.userMoved = true;

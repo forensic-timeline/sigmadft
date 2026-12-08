@@ -196,11 +196,14 @@
             <div class="opt-grid">
               <label for="community-algo">Algorithm</label>
               <select id="community-algo">
-                <option value="louvain">Louvain</option>
-                <option value="leiden">Leiden</option>
+                <option value="louvain" title="Finds groups of closely linked nodes quickly.">Louvain</option>
+                <option value="leiden" title="Like Louvain, but makes sure every group is well connected inside.">Leiden</option>
+                <option value="labelprop" title="Very fast: each node joins the group most of its neighbours are in.">Label Propagation</option>
+                <option value="infomap" title="Groups the nodes that a walk along the relationships, in their direction, keeps visiting together.">Infomap</option>
+                <option value="components" title="Each group is every node linked by any path: the simplest grouping.">Connected components</option>
               </select>
-              <label for="community-res" title="Higher = more, smaller communities; lower = fewer, larger ones">Resolution</label>
-              <input id="community-res" type="number" min="0.1" max="3" step="0.1" value="1">
+              <label for="community-res" title="Higher gives more, smaller groups; lower gives fewer, larger groups.">Resolution</label>
+              <input id="community-res" type="number" min="0.1" max="3" step="0.1" value="1" title="Higher gives more, smaller groups; lower gives fewer, larger groups.">
             </div>
             <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which link almost everything"><input id="opt-community-actor" type="checkbox" checked> Actor network only</label>
             <div class="step-row">
@@ -246,6 +249,35 @@
           <button type="button" data-color="anomaly" aria-pressed="false" title="Red = anomaly (rule level low and up, or no level), gray = not anomaly">Anomaly</button>
           <button type="button" data-color="community" aria-pressed="false" title="One color per community (the 8 largest); run Analysis > Community detection first" disabled>Community</button>
         </span></div>
+      <div class="graph-row"><label for="layout-algo">Layout</label>
+        <select id="layout-algo">
+          <option value="force" title="Places linked nodes close together, so groups stand out.">Force-directed</option>
+          <option value="hierarchical" title="Places nodes in layers, to follow a flow from top to bottom or left to right.">Hierarchical</option>
+          <option value="circular" title="Places nodes on a circle, grouped by label, community or time.">Circular</option>
+          <option value="spectral" title="Places closely linked nodes together, to show the groups and the nodes that bridge them.">Spectral</option>
+          <option value="reduction" title="Places nodes so that distance on screen follows the number of steps between them.">Dimension reduction</option>
+        </select></div>
+      <div id="layout-opts-h" hidden>
+        <div class="graph-row"><span id="layout-layers-label">Layers by</span>
+          <span class="seg" role="group" aria-labelledby="layout-layers-label">
+            <button type="button" data-layout-opt="layering" data-value="role" aria-pressed="true" title="High-level events, then actors (IP, user), then events, then other entities">Role</button>
+            <button type="button" data-layout-opt="layering" data-value="bfs" aria-pressed="false" title="Distance from the selected node (else from the most connected actor)">BFS</button>
+            <button type="button" data-layout-opt="layering" data-value="time" aria-pressed="false" title="Earlier events in upper layers">Time</button>
+          </span></div>
+        <div class="graph-row"><span id="layout-dir-label">Direction</span>
+          <span class="seg" role="group" aria-labelledby="layout-dir-label">
+            <button type="button" data-layout-opt="direction" data-value="tb" aria-pressed="true" title="Layers from top to bottom">Top–down</button>
+            <button type="button" data-layout-opt="direction" data-value="lr" aria-pressed="false" title="Layers from left to right">Left–right</button>
+          </span></div>
+      </div>
+      <div id="layout-opts-c" hidden>
+        <div class="graph-row"><span id="layout-order-label">Order by</span>
+          <span class="seg" role="group" aria-labelledby="layout-order-label">
+            <button type="button" data-layout-opt="order" data-value="label" aria-pressed="true" title="Grouped by node label">Label</button>
+            <button type="button" data-layout-opt="order" data-value="community" aria-pressed="false" title="Grouped by community; run Analysis > Community detection first" disabled>Community</button>
+            <button type="button" data-layout-opt="order" data-value="time" aria-pressed="false" title="Clockwise from the top by time">Time</button>
+          </span></div>
+      </div>
       </div>
     </section>
     <section id="color-legend" aria-label="Color legend" hidden>
