@@ -128,7 +128,7 @@ button.primary:not(:disabled) { background: var(--ink); color: var(--canvas); bo
 #stage #gl-bench { top: calc(var(--legend-h, 0px) + 14px) !important; right: 6px !important; }
 /* top right of the graph: Graph section (color mode) above the Legend */
 #graph-float { position: absolute; z-index: 3; top: 10px; right: 10px; width: 240px; display: flex; flex-direction: column;
-  gap: 6px; max-height: calc(100% - 70px); pointer-events: none; }
+  gap: 6px; max-height: calc(100% - var(--bottom-h) - 50px); pointer-events: none; }
 #graph-float > section { pointer-events: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   padding: 5px 10px; box-shadow: 0 2px 8px rgba(0, 0, 0, .1); }
 #graph-panel-body { margin-top: 4px; }
@@ -150,9 +150,9 @@ body.no-sidebar #sidebar { display: none; }
 #color-legend-list li span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-#graph { position: absolute; inset: 0 0 var(--status-h) 0; }
+#graph { position: absolute; inset: 0 0 var(--bottom-h) 0; }
 /* node labels over the canvas (renderLabels); below the tooltip, legend and controls */
-#labels { position: absolute; inset: 0 0 var(--status-h) 0; pointer-events: none; overflow: hidden; z-index: 1; }
+#labels { position: absolute; inset: 0 0 var(--bottom-h) 0; pointer-events: none; overflow: hidden; z-index: 1; }
 .nlabel { position: absolute; left: 0; top: 0; height: 16px; line-height: 16px; font-size: 12px; white-space: nowrap;
   color: var(--ink); text-shadow: 0 0 2px var(--canvas), 0 0 3px var(--canvas), 0 0 4px var(--canvas); will-change: transform; }
 .nlabel.sel { font-weight: 700; }
@@ -162,19 +162,19 @@ body.no-sidebar #sidebar { display: none; }
   padding: 4px 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
 #tooltip .lab { color: var(--ink-faint); font-size: 12px; }
 #tooltip .cap { font-weight: 600; overflow-wrap: anywhere; }
-#zoom-controls { position: absolute; z-index: 3; right: 12px; bottom: calc(var(--status-h) + 12px); display: flex; flex-direction: column; gap: 4px; }
+#zoom-controls { position: absolute; z-index: 3; right: 12px; bottom: calc(var(--bottom-h) + 12px); display: flex; flex-direction: column; gap: 4px; }
 #btn-rotate.rotated { color: var(--ink); }
 #btn-rotate svg { transition: transform .12s; }
 @media (prefers-reduced-motion: reduce) { #btn-rotate svg { transition: none; } }
 /* rotation slider, left of the zoom buttons, level with the rotate button (as graph2web) */
-#rotate-panel { position: absolute; z-index: 4; right: 52px; bottom: calc(var(--status-h) + 10px); display: flex; align-items: center; gap: 8px;
+#rotate-panel { position: absolute; z-index: 4; right: 52px; bottom: calc(var(--bottom-h) + 10px); display: flex; align-items: center; gap: 8px;
   padding: 4px 6px 4px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .12); font-size: 12px; }
 #rotate-panel label { color: var(--ink-soft); }
 #rotate-angle { width: 180px; accent-color: var(--ink); }
 #rotate-angle-val { min-width: 4.5ch; text-align: right; font-variant-numeric: tabular-nums; }
 #btn-rotate-reset { padding: 2px 8px; font-size: 12px; }
-#loader { position: absolute; z-index: 4; left: 50%; bottom: calc(var(--status-h) + 24px); transform: translateX(-50%); min-width: 300px;
+#loader { position: absolute; z-index: 4; left: 50%; bottom: calc(var(--bottom-h) + 24px); transform: translateX(-50%); min-width: 300px;
   background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
 #loader .bar { height: 3px; background: var(--line); margin-top: 8px; border-radius: 2px; overflow: hidden; }
@@ -211,8 +211,9 @@ table.props td:first-child { color: var(--ink-faint); width: 38%; }
 
 /* status bar at the bottom of the graph area (#stage), as graph2web; the graph
    and the bottom controls sit above it (--status-h) */
-#stage { --status-h: 25px; }
-#statusbar { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: var(--status-h); box-sizing: border-box;
+#stage { --status-h: 25px; --tl-h: 34px; --bottom-h: calc(var(--status-h) + var(--tl-h)); }
+#stage.tl-open { --tl-h: clamp(180px, 40%, 460px); }
+#statusbar { position: absolute; z-index: 3; left: 0; right: 0; bottom: var(--tl-h); height: var(--status-h); box-sizing: border-box;
   display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 12px;
   background: var(--panel); border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 12px; white-space: nowrap; }
 #status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -269,3 +270,36 @@ dialog h2 { margin: 0 0 10px; font-size: 16px; }
 /* New case: overwrite an existing case (shown when the name is taken) */
 .nc-overwrite { color: var(--danger) !important; }
 .nc-overwrite[hidden] { display: none !important; }
+
+/* Timeline drawer under the status bar (as graph2web): closed = header only,
+   open = up to 40% of the graph area; rows of the Event nodes shown in the graph */
+#timeline { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: var(--tl-h); display: flex;
+  flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); }
+.tl-head { display: flex; align-items: center; gap: 12px; height: 33px; flex: none; padding: 0 10px; }
+.tl-toggle { width: auto !important; margin: 0 !important; }
+.tl-tab { font-size: 12px; color: var(--ink); border-bottom: 2px solid var(--ink); padding: 2px 0; }
+#tl-pager { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-soft); }
+#tl-pager[hidden] { display: none; }
+#tl-pager button { padding: 1px 8px; font-size: 12px; }
+#tl-range { font-variant-numeric: tabular-nums; }
+#tl-body { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); background: var(--canvas); }
+#tl-body[hidden] { display: none; }
+#tl-msg { margin: 8px 12px; font-size: 12px; }
+#tl-msg:empty { display: none; }
+#tl-table { border-collapse: collapse; font-size: 12px; width: max-content; min-width: 100%; }
+#tl-table th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font-weight: 600;
+  padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; color: var(--ink-soft); }
+#tl-table td { padding: 3px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; max-width: 260px;
+  overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+#tl-table td.mono { font-family: var(--mono); font-size: 11.5px; }
+#tl-table td.wide { max-width: 560px; }
+#tl-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+#tl-table tbody tr { cursor: pointer; }
+#tl-table tbody tr:hover { background: var(--raised); }
+#tl-table tbody tr.sel { background: var(--raised); box-shadow: inset 3px 0 0 var(--ink); }
+#tl-table tbody tr.pending td { color: var(--ink-faint); }
+
+/* Timeline export */
+.tl-export { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; font-size: 12px; }
+#tl-export-dialog { width: min(460px, calc(100vw - 32px)); }
+.xt-sub { margin: 10px 0 0; }

@@ -48,6 +48,7 @@ const state = {
   labelTrack: null,            // label candidates (node indexes, highest degree first)
   labelAsked: new Set(),       // nodes whose texts were requested for a label
   rotation: 0, rotationTarget: 0,   // degrees the positions are turned / slider value
+  tl: { order: null, page: 0, token: 0, rows: new Map() },   // timeline: shown events in order, page, event_id -> output row
   labelFrame: 0, labelDrawn: 0, labelTrackSet: new Set(), labelHubs: new Set(),
   labelSampled: new Map(), labelSampleStale: true,
   visible: null,               // Uint8Array (1 = shown) or null = every node shown
@@ -293,6 +294,7 @@ async function openCase(db) {
   state.labelTrack = null;
   state.labelAsked = new Set();
   state.rotation = state.rotationTarget = 0;
+  state.tl = { order: null, page: 0, token: (state.tl ? state.tl.token : 0) + 1, rows: new Map() };
   renderRotation();
   $("labels").replaceChildren();
   state.contextLost = false;
@@ -598,6 +600,7 @@ function applyFiltersNow() {
   renderCounts();
   renderChips();
   renderTimeSection();
+  if (changed) timelineChanged();
 }
 
 // Active filter bar under the top bar (as graph2web): one chip per filter,
@@ -958,6 +961,240 @@ function bindRotation() {
   });
 }
 
+// ---------------------------------------------------------------- timeline
+// Drawer under the status bar (as graph2web): the Event nodes shown in the
+// graph (all filters), 100 rows a page, in the SigmaDFT output format
+// (pipeline.FIELDS). Order: the row of the detection output once detected
+// (times pos), before that time then event_id. The rows of a page come from
+// /api/timeline (detection output, or "-" rows from the Event node before
+// detection). Row click = select the node; selecting an event in the graph opens
+// its page. Export: current list (shown rows) or full list, JSON or CSV.
+
+const TL_PAGE = 100;
+const TL_FETCH = 5000;
+const jsonCell = (v) => (v == null ? "" : typeof v === "string" ? v : JSON.stringify(v));
+const TL_COLUMNS = [
+  ["id", (r) => r.id, "num"],
+  ["date_time_min", (r) => r.date_time_min, "mono"],
+  ["date_time_max", (r) => r.date_time_max, "mono"],
+  ["evidence_message", (r) => r.evidence_message, "mono wide"],
+  ["type_candidate", (r) => jsonCell(r.type_candidate), "mono wide"],
+  ["type", (r) => r.type],
+  ["description", (r) => r.description, "wide"],
+  ["category", (r) => r.category],
+  ["plugin", (r) => r.plugin],
+  ["files", (r) => r.files, "wide"],
+  ["keys", (r) => jsonCell(r.keys), "mono wide"],
+];
+
+function timelineOpen() { return $("btn-timeline").getAttribute("aria-expanded") === "true"; }
+
+// Shown Event nodes in timeline order
+function timelineOrder(all = false) {
+  const s = state.s, t = state.times, vis = all ? null : state.visible;
+  if (!s || !t) return null;
+  const idx = [];
+  for (let i = 0; i < s.n; i++) if (t.kind[i] === GraphFilters.KIND_EVENT && (!vis || vis[i])) idx.push(i);
+  const tm = t.tMin, seq = t.seq, pos = t.pos;
+  if (pos) idx.sort((a, b) => ((pos[a] || 4294967296) - (pos[b] || 4294967296)) || seq[a] - seq[b] || a - b);
+  else idx.sort((a, b) => (tm[a] - tm[b]) || (seq ? seq[a] - seq[b] : 0) || a - b);
+  return idx;
+}
+
+function setTimelineOpen(open) {
+  $("btn-timeline").setAttribute("aria-expanded", String(open));
+  $("tl-body").hidden = !open;
+  $("stage").classList.toggle("tl-open", open);
+  window.dispatchEvent(new Event("resize"));      // canvas and labels follow the smaller graph area
+  if (open) renderTimeline(true);
+  else renderTimelineCount();
+}
+
+// Header count: shown/total events (cheap, also while the drawer is closed)
+function eventCounts() {
+  const s = state.s, t = state.times, vis = state.visible;
+  let all = 0, shown = 0;
+  if (s && t) for (let i = 0; i < s.n; i++) {
+    if (t.kind[i] !== GraphFilters.KIND_EVENT) continue;
+    all++;
+    if (!vis || vis[i]) shown++;
+  }
+  return { all, shown };
+}
+
+function renderTimelineCount() {
+  const ready = !!(state.s && state.times);
+  const { all, shown } = eventCounts();
+  $("tl-count").textContent = !ready ? "" : shown === all ? fmt(all) : `${fmt(shown)}/${fmt(all)}`;
+  $("btn-tl-export").disabled = !ready || !all;
+}
+
+// Filters changed (or a case/times loaded): new order, page kept if it still exists
+function timelineChanged() {
+  state.tl.order = null;
+  renderTimelineCount();
+  if (timelineOpen()) renderTimeline(true);
+}
+
+// Output rows of these nodes (event_id = times seq), cached per case
+async function fetchTimelineRows(indexes) {
+  const db = state.db, seq = state.times.seq, rows = state.tl.rows;
+  const need = indexes.map((i) => seq[i]).filter((id) => id && !rows.has(id));
+  for (let k = 0; k < need.length; k += TL_FETCH) {
+    const res = await fetch("api/timeline", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ db, ids: need.slice(k, k + TL_FETCH) }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    if (state.db !== db) return;
+    for (const r of body.rows) rows.set(r.id, r);
+  }
+}
+
+async function renderTimeline(reorder = false) {
+  const tl = state.tl;
+  renderTimelineCount();
+  if (!timelineOpen()) return;
+  $("tl-headrow").innerHTML = TL_COLUMNS.map(([name]) => `<th scope="col">${esc(name)}</th>`).join("");
+  if (!state.s) { tlMessage("No case loaded."); return; }
+  if (!state.times) { tlMessage("Loading the event times…"); return; }
+  if (reorder || !tl.order) tl.order = timelineOrder();
+  const n = tl.order.length, pages = Math.max(1, Math.ceil(n / TL_PAGE));
+  tl.page = Math.min(tl.page, pages - 1);
+  $("tl-pager").hidden = n <= TL_PAGE;
+  $("tl-range").textContent = n ? `${fmt(tl.page * TL_PAGE + 1)}–${fmt(Math.min(n, (tl.page + 1) * TL_PAGE))} of ${fmt(n)}` : "";
+  $("btn-tl-prev").disabled = tl.page === 0;
+  $("btn-tl-next").disabled = tl.page >= pages - 1;
+  if (!n) { tlMessage("No events shown in the graph."); return; }
+  tlMessage("");
+  const part = tl.order.slice(tl.page * TL_PAGE, (tl.page + 1) * TL_PAGE);
+  const token = ++tl.token;
+  drawTimelineRows(part);                         // known rows now, the others greyed until fetched
+  const seq = state.times.seq;
+  if (part.some((i) => !tl.rows.has(seq[i]))) {
+    try { await fetchTimelineRows(part); } catch (e) { if (token === tl.token) tlMessage(`Could not load the rows: ${e.message}`); return; }
+    if (token === tl.token) drawTimelineRows(part);
+  }
+}
+
+function tlMessage(text) {
+  $("tl-msg").textContent = text;
+  if (text) $("tl-rows").innerHTML = "";
+}
+
+function drawTimelineRows(part) {
+  const seq = state.times.seq;
+  $("tl-rows").innerHTML = part.map((i) => {
+    const r = state.tl.rows.get(seq[i]);
+    if (!r) return `<tr class="pending" data-i="${i}"><td class="num">${seq[i] || "…"}</td><td colspan="${TL_COLUMNS.length - 1}">loading</td></tr>`;
+    const cells = TL_COLUMNS.map(([, get, cls = ""]) => {
+      const v = get(r);
+      const text = v == null ? "" : String(v);
+      return `<td class="${cls}" title="${esc(text)}">${esc(text)}</td>`;
+    }).join("");
+    return `<tr data-i="${i}"${i === state.selected ? ' class="sel"' : ""}>${cells}</tr>`;
+  }).join("");
+}
+
+// Selecting an event in the graph: open its page and scroll to its row
+function timelineFollow(i) {
+  const tl = state.tl;
+  for (const tr of $("tl-rows").querySelectorAll("tr.sel")) tr.classList.remove("sel");
+  if (!timelineOpen() || i == null || !state.times || state.times.kind[i] !== GraphFilters.KIND_EVENT) return;
+  if (!tl.order) tl.order = timelineOrder();
+  const pos = tl.order.indexOf(i);
+  if (pos < 0) return;
+  const page = Math.floor(pos / TL_PAGE);
+  const show = () => {
+    const tr = $("tl-rows").querySelector(`tr[data-i="${i}"]`);
+    if (tr) { tr.classList.add("sel"); tr.scrollIntoView({ block: "nearest" }); }
+  };
+  if (page !== tl.page) { tl.page = page; renderTimeline().then(show); } else show();
+}
+
+// ---- export: current list (the shown rows, in this order) or full list
+const xt = { scope: "current", format: localStorage.getItem("webdft.timelineFormat") || "json" };
+const BIG_EXPORT = 100000;
+
+function renderExportDialog() {
+  const { all, shown } = eventCounts();
+  for (const b of document.querySelectorAll("[data-xt-scope]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.xtScope === xt.scope));
+    b.textContent = `${b.dataset.xtScope === "current" ? "Current list" : "Full list"} (${fmt(b.dataset.xtScope === "current" ? shown : all)})`;
+  }
+  for (const b of document.querySelectorAll("[data-xt-format]")) b.setAttribute("aria-pressed", String(b.dataset.xtFormat === xt.format));
+  const rows = xt.scope === "current" ? shown : all;
+  const detected = state.times && state.times.order === "output";
+  const lines = [xt.scope === "current"
+    ? "The events shown in the graph and the timeline (all filters), in timeline order."
+    : detected ? "Every event of the case: the SigmaDFT detection output file as it is." : "Every event of the case (not detected yet: analysis fields are \u201c-\u201d)."];
+  if (rows > BIG_EXPORT) lines.push(`${fmt(rows)} rows: about ${Math.round(rows * (xt.format === "json" ? 0.95 : 0.65) / 1000)} MB; the file is written while it downloads.`);
+  $("xt-sub").textContent = lines.join(" ");
+  $("btn-xt-download").disabled = !rows;
+}
+
+function openExportDialog() {
+  $("xt-result").textContent = "";
+  $("xt-result").className = "db-result";
+  $("btn-xt-download").textContent = "Download";
+  renderExportDialog();
+  $("tl-export-dialog").showModal();
+}
+
+async function downloadTimeline() {
+  const db = state.db;
+  const btn = $("btn-xt-download");
+  const body = { db, scope: xt.scope, format: xt.format, ids: [] };
+  if (xt.scope === "current") {
+    const order = state.tl.order || (state.tl.order = timelineOrder());
+    const seq = state.times.seq;
+    body.ids = order.map((i) => seq[i]).filter(Boolean);
+  }
+  btn.disabled = true;
+  btn.textContent = "Preparing…";
+  try {
+    const res = await fetch("api/export", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.detail || `HTTP ${res.status}`);
+    const a = document.createElement("a");
+    a.href = `api/export/${encodeURIComponent(out.token)}`;
+    a.download = out.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    $("tl-export-dialog").close();
+    setStatus(`Downloading ${out.name}${out.rows != null ? ` (${fmt(out.rows)} rows)` : ""}.`);
+  } catch (e) {
+    $("xt-result").textContent = `Export failed: ${e.message}`;
+    $("xt-result").className = "db-result error";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Download";
+  }
+}
+
+function bindTimeline() {
+  $("btn-timeline").addEventListener("click", () => setTimelineOpen(!timelineOpen()));
+  $("btn-tl-prev").addEventListener("click", () => { state.tl.page--; renderTimeline(); $("tl-body").scrollTop = 0; });
+  $("btn-tl-next").addEventListener("click", () => { state.tl.page++; renderTimeline(); $("tl-body").scrollTop = 0; });
+  $("tl-rows").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-i]");
+    if (tr) select(Number(tr.dataset.i), true);
+  });
+  $("btn-tl-export").addEventListener("click", openExportDialog);
+  for (const b of document.querySelectorAll("[data-xt-scope]")) b.addEventListener("click", (e) => { e.preventDefault(); xt.scope = b.dataset.xtScope; renderExportDialog(); });
+  for (const b of document.querySelectorAll("[data-xt-format]")) b.addEventListener("click", (e) => {
+    e.preventDefault();
+    xt.format = b.dataset.xtFormat;
+    localStorage.setItem("webdft.timelineFormat", xt.format);
+    renderExportDialog();
+  });
+  $("btn-xt-cancel").addEventListener("click", () => $("tl-export-dialog").close());
+  $("btn-xt-download").addEventListener("click", downloadTimeline);
+  $("tl-export-dialog").addEventListener("click", (e) => { if (e.target === $("tl-export-dialog")) $("tl-export-dialog").close(); });
+}
+
 // ---------------------------------------------------------------- time range
 
 const BINS = 56;
@@ -975,11 +1212,17 @@ async function loadTimes(db, s) {
     if (new TextDecoder().decode(new Uint8Array(buf, 0, 4)) !== "SDGT") throw new Error("Not a SigmaDFT times file");
     const off = 12 + new DataView(buf).getUint32(8, true);
     const tMin = new Float64Array(buf, off, s.n), tMax = new Float64Array(buf, off + 8 * s.n, s.n);
+    const view = new DataView(buf), version = view.getUint32(4, true);
+    const tmeta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, view.getUint32(8, true))));
+    const seq = version >= 2 ? new Uint32Array(buf, off + 16 * s.n, s.n) : null;   // event_id / hle_id
+    // row in the detection output (timeline order once detected)
+    const pos = version >= 3 && tmeta.order === "output" ? new Uint32Array(buf, off + 20 * s.n, s.n) : null;
     const kind = GraphFilters.kinds(s.n, s.nodeLabel, s.meta.labels, tMin);
     const span = GraphFilters.eventSpan(kind, tMin);
-    state.times = { tMin, tMax, kind, span };
+    state.times = { tMin, tMax, kind, span, seq, pos, order: tmeta.order || "time" };
     state.histView = span;
     renderTimeSection();
+    timelineChanged();
   } catch (e) {
     if (state.s === s) renderTimeSection(`Could not load the event times: ${e.message}`);
   }
@@ -1204,12 +1447,14 @@ function select(i, zoom = false) {
   renderInspector(i);
   if (state.labelTrack && !state.labelTrack.includes(i)) updateLabelTrack();
   else scheduleLabels();
+  timelineFollow(i);
 }
 
 function closeInspector() {
   state.selected = null;
   $("inspector").hidden = true;
   scheduleLabels();
+  timelineFollow(null);
   if (state.graph) state.graph.setConfigPartial({ focusedPointIndex: undefined, highlightedPointIndices: undefined });
 }
 
@@ -1366,6 +1611,7 @@ function bind() {
   });
   bindSettings();
   bindNewCase();
+  bindTimeline();
   $("types").addEventListener("change", (e) => {
     const box = e.target.closest("input");
     if (!box || !state.s) return;

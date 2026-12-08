@@ -284,7 +284,8 @@ def read_meta(path: Path) -> Optional[Dict[str, Any]]:
 # ----------------------------------------------------------------------
 
 TIMES_MAGIC = b"SDGT"
-TIMES_VERSION = 1
+TIMES_VERSION = 3   # 2: + uint32 seq[n] (Event event_id, HLE hle_id, 0 = none)
+                    # 3: + uint32 pos[n] (1-based row of the event in the SigmaDFT detection output, 0 = none)
 
 
 def times_path(results_dir: Path, db: str) -> Path:
@@ -305,7 +306,7 @@ def _times_meta(path: Path) -> Optional[Dict[str, Any]]:
         return None
 
 
-def get_times(driver, db: str, results_dir: Path) -> Tuple[Path, bool]:
+def get_times(driver, db: str, results_dir: Path, positions=None) -> Tuple[Path, bool]:
     """Path of the times file that belongs to the cached structure of `db`
     (built if missing or made for another structure) and whether it was cached.
     The structure must exist: call get() first."""
@@ -322,7 +323,10 @@ def get_times(driver, db: str, results_dir: Path) -> Tuple[Path, bool]:
         index_of = {nid: i for i, nid in enumerate(ids)}
         t_min = array("d", [float("nan")]) * n
         t_max = array("d", [float("nan")]) * n
+        seq = array("I", [0]) * n      # event_id / hle_id: timeline order (time, then id)
+        pos = array("I", [0]) * n      # row in the detection output: the timeline order once detected
         events = hles = 0
+        order = "time"
         with _session(driver, db) as s:
             rec = s.run("MATCH (n:Event) WHERE n.timestamp IS NOT NULL "
                         "RETURN collect(id(n)) AS ids, collect(n.timestamp.epochMillis) AS t").single()
@@ -331,24 +335,46 @@ def get_times(driver, db: str, results_dir: Path) -> Tuple[Path, bool]:
                 if i is not None:
                     t_min[i] = t_max[i] = ms / 1000.0
                     events += 1
+            rec = s.run("MATCH (n:Event) WHERE n.event_id IS NOT NULL "
+                        "RETURN collect(id(n)) AS ids, collect(n.event_id) AS s").single()
+            for nid, v in zip(rec["ids"], rec["s"]):
+                i = index_of.get(nid)
+                if i is not None and isinstance(v, int) and 0 <= v < 2 ** 32:
+                    seq[i] = v
+            case = s.run("MATCH (c:Case) RETURN c.stage AS stage, c.detection_output AS out LIMIT 1").single()
+            rows = (positions(case["out"]) if positions and case and case["out"]
+                    and case["stage"] in ("detected", "reconstructed") else None)
+            if rows:
+                order = "output"
+                for i in range(n):
+                    p = rows.get(seq[i]) if seq[i] else None
+                    if p is not None:
+                        pos[i] = p + 1
             rec = s.run("MATCH (n:HighLevelEvent) WHERE n.timestamp_min IS NOT NULL AND n.timestamp_max IS NOT NULL "
                         "RETURN collect(id(n)) AS ids, collect(n.timestamp_min.epochMillis) AS a, "
-                        "collect(n.timestamp_max.epochMillis) AS b").single()
-            for nid, a, b in zip(rec["ids"], rec["a"], rec["b"]):
+                        "collect(n.timestamp_max.epochMillis) AS b, collect(n.hle_id) AS h").single()
+            for nid, a, b, h in zip(rec["ids"], rec["a"], rec["b"], rec["h"]):
                 i = index_of.get(nid)
                 if i is not None:
                     t_min[i], t_max[i] = a / 1000.0, b / 1000.0
+                    if isinstance(h, int) and 0 <= h < 2 ** 32:
+                        seq[i] = h
                     hles += 1
-        head = json.dumps({"built_at": meta["built_at"], "events": events, "hles": hles}).encode("utf-8")
+        head = json.dumps({"built_at": meta["built_at"], "events": events, "hles": hles,
+                           "order": order}).encode("utf-8")
         head += b" " * (-(12 + len(head)) % 8)
         if array("d", [1.0]).tobytes() != struct.pack("<d", 1.0):
             t_min.byteswap()
             t_max.byteswap()
+            seq.byteswap()
+            pos.byteswap()
         tmp = Path(str(path) + ".part")
         with open(tmp, "wb") as f:
             f.write(TIMES_MAGIC + struct.pack("<II", TIMES_VERSION, len(head)) + head)
             f.write(t_min.tobytes())
             f.write(t_max.tobytes())
+            f.write(seq.tobytes())
+            f.write(pos.tobytes())
         os.replace(tmp, path)
         return path, False
 

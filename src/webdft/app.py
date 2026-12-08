@@ -30,7 +30,16 @@ from pydantic import BaseModel
 from timeline2graphdft import config
 import base64
 
-from graph2web.cases import Cases, CaseError, get_job
+from graph2web.cases import Cases, CaseError, get_job, active_job, row_positions, _rows_by_id
+from sigmadft import pipeline
+import csv
+import io
+import json
+import os
+import secrets
+import threading
+import time
+from fastapi.responses import StreamingResponse
 from webdft import search, structure
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -278,13 +287,179 @@ def graph_times(db: str = Query(...), built_at: str = Query(...)) -> Response:
     if not meta or meta.get("built_at") != built_at:
         raise HTTPException(status_code=409, detail="The case changed since it was loaded: load it again.")
     try:
-        path, cached = structure.get_times(driver(), db, RESULTS_DIR)
+        path, cached = structure.get_times(driver(), db, RESULTS_DIR, row_positions)
     except FileNotFoundError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except Neo4jError as e:
         raise HTTPException(status_code=502, detail=_error_text(e))
     return FileResponse(path, media_type="application/octet-stream",
                         headers={"X-Times-Cached": "1" if cached else "0", "Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------- timeline + export
+# Rows in the SigmaDFT output format (pipeline.FIELDS): once detected the row of
+# the detection output (read by offset), before that the "-" row built from the
+# Event node (graph2web.cases: the same code as graph2web's timeline).
+
+TIMELINE_MAX = 5000
+EXPORT_CHUNK = 5000
+
+
+class TimelineRequest(BaseModel):
+    db: str
+    ids: List[int]          # event_id of the rows wanted
+
+
+def _case_info(db: str) -> Dict[str, Any]:
+    writer = _cases.writer(db)
+    try:
+        return _cases._case(writer)
+    finally:
+        writer.close()
+
+
+def _event_rows(db: str, info: Dict[str, Any], ids: List[int]) -> List[Dict[str, Any]]:
+    """Output rows of these event ids, each with _order (output order)."""
+    detection = info.get("detection_output")
+    if info.get("stage") in ("detected", "reconstructed") and detection:
+        return _rows_by_id(detection, ids)
+    return _cases._undetected_rows(db, ids, bool(info.get("decode")))
+
+
+@app.post("/api/timeline")
+def timeline_rows(req: TimelineRequest) -> Dict[str, Any]:
+    _check(req.db)
+    if len(req.ids) > TIMELINE_MAX:
+        raise HTTPException(status_code=400, detail=f"At most {TIMELINE_MAX} rows per request.")
+    try:
+        info = _case_info(req.db)
+        rows = _event_rows(req.db, info, req.ids) if req.ids else []
+    except CaseError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except (DriverError, Neo4jError) as e:
+        raise HTTPException(status_code=502, detail=_error_text(e))
+    for row in rows:
+        row.pop("_order", None)
+    return {"stage": info.get("stage"), "fields": pipeline.FIELDS, "rows": rows}
+
+
+class ExportRequest(BaseModel):
+    db: str
+    scope: str              # current | full
+    format: str             # json | csv
+    ids: List[int] = []     # current: event_id of the shown rows, in timeline order
+
+
+_exports: Dict[str, Dict[str, Any]] = {}     # token -> prepared export (10 minutes)
+_exports_lock = threading.Lock()
+EXPORT_TTL = 600
+
+
+def _json_rows(rows_iter):
+    """json.dump(rows, indent=4) of a dict "0", "1", ... written row by row
+    (OS line ending, as the CLI file)."""
+    nl = os.linesep
+    k = 0
+    for rows in rows_iter:
+        out = []
+        for row in rows:
+            text = json.dumps({str(k): row}, indent=4)[2:-2]     # without the outer { }
+            out.append(("{" + nl if k == 0 else "," + nl) + text.replace(chr(10), nl))
+            k += 1
+        if out:
+            yield "".join(out).encode("utf-8")
+    yield ("{}" if k == 0 else nl + "}").encode("utf-8")
+
+
+def _csv_rows(rows_iter):
+    """pipeline.write_rows_csv written chunk by chunk."""
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=pipeline.FIELDS, extrasaction="ignore")
+    writer.writeheader()
+    for rows in rows_iter:
+        for record in rows:
+            row = dict(record)
+            for field in ("type_candidate", "keys"):
+                if not isinstance(row.get(field), str):
+                    row[field] = json.dumps(row.get(field) or {}, ensure_ascii=False)
+            writer.writerow(row)
+        yield buf.getvalue().encode("utf-8")
+        buf.seek(0)
+        buf.truncate()
+    if buf.tell():
+        yield buf.getvalue().encode("utf-8")
+
+
+@app.post("/api/export")
+def prepare_export(req: ExportRequest) -> Dict[str, Any]:
+    """Step 1 of an export: the rows to write are kept under a token, then the
+    browser downloads GET /api/export/{token} (a plain link, so the file streams to
+    disk instead of the browser's memory). full = every event of the case: the
+    detection output file as it is once detected; current = the given rows."""
+    _check(req.db)
+    if req.scope not in ("current", "full") or req.format not in ("json", "csv"):
+        raise HTTPException(status_code=400, detail="scope must be current or full, format json or csv.")
+    if active_job(req.db):
+        raise HTTPException(status_code=409, detail="Wait until the running job of this case has finished.")
+    try:
+        info = _case_info(req.db)
+    except CaseError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    detection = info.get("detection_output") if info.get("stage") in ("detected", "reconstructed") else None
+    stem = Path(detection).stem if detection else req.db[len("sigmadft-"):]
+    job: Dict[str, Any] = {"db": req.db, "format": req.format, "info": info}
+    if req.scope == "full":
+        ready = (Path(detection) if req.format == "json" else Path(detection).with_suffix(".csv")) if detection else None
+        if ready and ready.is_file():
+            job.update(path=str(ready), name=ready.name)
+        else:
+            try:
+                with structure.read_session(driver(), req.db) as s:
+                    ids = s.run("MATCH (e:Event) WHERE e.event_id IS NOT NULL "
+                                "RETURN e.event_id AS id ORDER BY e.timestamp, e.event_id").value("id")
+            except (DriverError, Neo4jError) as e:
+                raise HTTPException(status_code=502, detail=_error_text(e))
+            job.update(ids=ids, name=f"{stem}.{req.format}")
+    else:
+        job.update(ids=list(req.ids), name=f"{stem}_filtered.{req.format}")
+    token = secrets.token_urlsafe(16)
+    now = time.time()
+    with _exports_lock:
+        for t in [t for t, j in _exports.items() if now - j["at"] > EXPORT_TTL]:
+            del _exports[t]
+        job["at"] = now
+        _exports[token] = job
+    return {"token": token, "name": job["name"], "rows": len(job["ids"]) if "ids" in job else None}
+
+
+@app.get("/api/export/{token}")
+def download_export(token: str) -> Response:
+    with _exports_lock:
+        job = _exports.get(token)
+    if not job:
+        raise HTTPException(status_code=404, detail="This export has expired: export again.")
+    headers = {"Content-Disposition": f'attachment; filename="{job["name"]}"', "Cache-Control": "no-store"}
+    if "path" in job:
+        return FileResponse(job["path"], filename=job["name"],
+                            media_type="application/json" if job["format"] == "json" else "text/csv")
+    db, info, ids = job["db"], job["info"], job["ids"]
+
+    def chunks():
+        # once detected the rows come out in output order whatever the order asked
+        detected = info.get("stage") in ("detected", "reconstructed") and info.get("detection_output")
+        order = ids
+        if detected:
+            positions = row_positions(info["detection_output"]) or {}
+            order = sorted(ids, key=lambda i: positions.get(i, 1 << 40))
+        for k in range(0, len(order), EXPORT_CHUNK):
+            rows = _event_rows(db, info, order[k:k + EXPORT_CHUNK])
+            for row in rows:
+                row.pop("_order", None)
+            yield rows
+
+    body = _json_rows(chunks()) if job["format"] == "json" else _csv_rows(chunks())
+    return StreamingResponse(body, headers=headers,
+                             media_type="application/json" if job["format"] == "json" else "text/csv")
 
 
 class SearchRequest(BaseModel):

@@ -142,6 +142,35 @@
       <span id="status">Choose a case to start.</span>
       <span id="counts"></span>
     </footer>
+    <section id="timeline" aria-label="Timeline">
+      <header class="tl-head">
+        <button id="btn-timeline" type="button" class="section-toggle tl-toggle" aria-expanded="false" aria-controls="tl-body"
+                title="Show or hide the timeline (events shown in the graph)">
+          <span class="caret" aria-hidden="true"></span>
+          <svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.75" cy="4" r=".6" fill="currentColor"/><circle cx="2.75" cy="8" r=".6" fill="currentColor"/><circle cx="2.75" cy="12" r=".6" fill="currentColor"/></svg>
+          <span>Timeline</span>
+        </button>
+        <span class="tl-tab" role="tab" aria-selected="true">Low-level events <span id="tl-count" class="total"></span></span>
+        <span class="spacer"></span>
+        <span id="tl-pager" hidden>
+          <button id="btn-tl-prev" type="button" aria-label="Previous page">Prev</button>
+          <span id="tl-range"></span>
+          <button id="btn-tl-next" type="button" aria-label="Next page">Next</button>
+        </span>
+        <button id="btn-tl-export" type="button" class="tl-export" aria-haspopup="dialog" aria-controls="tl-export-dialog"
+                title="Export the timeline in the SigmaDFT output format (JSON or CSV)" disabled>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
+          Export
+        </button>
+      </header>
+      <div id="tl-body" hidden>
+        <p id="tl-msg" class="muted"></p>
+        <table id="tl-table">
+          <thead><tr id="tl-headrow"></tr></thead>
+          <tbody id="tl-rows"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <aside id="inspector" hidden aria-labelledby="ins-title">
@@ -184,6 +213,34 @@
         <button id="btn-nc-submit" type="submit" class="primary">Upload and import</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="tl-export-dialog" aria-labelledby="tl-export-title">
+    <h2 id="tl-export-title">Export timeline</h2>
+    <p class="hint">Rows in the SigmaDFT output format (<code>id, date_time_min, date_time_max, evidence_message,
+      type_candidate, type, description, category, plugin, files, keys</code>), as <code>sigmadft</code> writes them.</p>
+    <div class="settings">
+      <label class="setting-item menu-row">
+        <span class="menu-name" id="xt-scope-label">Rows</span>
+        <span class="seg" role="group" aria-labelledby="xt-scope-label">
+          <button type="button" data-xt-scope="current">Current list</button>
+          <button type="button" data-xt-scope="full">Full list</button>
+        </span>
+      </label>
+      <label class="setting-item menu-row">
+        <span class="menu-name" id="xt-format-label">Format</span>
+        <span class="seg" role="group" aria-labelledby="xt-format-label">
+          <button type="button" data-xt-format="json">JSON</button>
+          <button type="button" data-xt-format="csv">CSV</button>
+        </span>
+      </label>
+    </div>
+    <p id="xt-sub" class="hint xt-sub"></p>
+    <p id="xt-result" class="db-result" role="status"></p>
+    <div class="dialog-actions">
+      <button id="btn-xt-cancel" type="button">Cancel</button>
+      <button id="btn-xt-download" type="button" class="primary">Download</button>
+    </div>
   </dialog>
 
   <dialog id="settings-dialog" aria-labelledby="settings-title">
