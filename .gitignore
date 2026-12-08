@@ -35,6 +35,7 @@ __MACOSX/
 /results/uploads/
 /results/linux/
 /results/windows/
+/results/.graph-structure/
 *.e01
 *.dd
 *.raw
