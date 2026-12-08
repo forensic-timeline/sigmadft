@@ -76,12 +76,31 @@ def _never(_: str) -> bool:
     return False
 
 
+_ANY = object()   # _string_pattern: the value matches every text (sentinel)
+
+
 def _string_matcher(value: SigmaString, keyword: bool = False) -> Matcher:
+    pattern = _string_pattern(value, keyword)
+    if pattern is None:
+        return _never
+    if pattern is _ANY:
+        return lambda text: True
+    regex = re.compile(pattern, _string_flags(value))
+    return lambda text: regex.search(text) is not None
+
+
+def _string_flags(value: SigmaString) -> int:
+    return re.DOTALL if isinstance(value, SigmaCasedString) else re.DOTALL | re.IGNORECASE
+
+
+def _string_pattern(value: SigmaString, keyword: bool = False):
+    """Regex searched in the row text for a Sigma string (loose mapping); None =
+    never matches, _ANY = always matches."""
     tokens = list(value.s)
     if not tokens:
         # Exact empty value (e.g. `c-useragent: ''`): emptiness of a field
         # cannot be proven from free text.
-        return _never
+        return None
     # Loose mapping: the value may appear anywhere in the row. Leading/trailing
     # `*` (from contains/startswith/endswith) are dropped; a side WITHOUT `*`
     # (exact match, startswith, endswith) must sit on a token boundary, so that
@@ -106,14 +125,12 @@ def _string_matcher(value: SigmaString, keyword: bool = False) -> Matcher:
             parts.append(".*")
     pattern = "".join(parts)
     if not pattern:  # value was only wildcards (`*`): any value
-        return lambda text: True
+        return _ANY
     if anchored_left and isinstance(tokens[0], str) and _WORD_CHAR.match(tokens[0][:1]):
         pattern = r"(?<![A-Za-z0-9_\-])" + pattern
     if anchored_right and isinstance(tokens[-1], str) and _WORD_CHAR.match(tokens[-1][-1:]):
         pattern = pattern + r"(?![A-Za-z0-9_\-])"
-    flags = re.DOTALL if isinstance(value, SigmaCasedString) else re.DOTALL | re.IGNORECASE
-    regex = re.compile(pattern, flags)
-    return lambda text: regex.search(text) is not None
+    return pattern
 
 
 def _regex_matcher(value: SigmaRegularExpression) -> Matcher:
@@ -205,11 +222,14 @@ def web_fields(event) -> Optional[dict]:
 def _field_string_matcher(value: SigmaString) -> Callable[[str], bool]:
     """Match a Sigma string against ONE field value (anchored at both ends
     unless the value starts / ends with `*`)."""
-    tokens = list(value.s)
-    if not tokens:
-        return lambda v: v == ""
+    regex = re.compile(_field_string_pattern(value), _string_flags(value))
+    return lambda v: regex.fullmatch(v) is not None
+
+
+def _field_string_pattern(value: SigmaString) -> str:
+    """Regex that must match a whole field value ("" for an empty value)."""
     parts = []
-    for part in tokens:
+    for part in value.s:
         if part == SpecialChars.WILDCARD_MULTI:
             parts.append(".*")
         elif part == SpecialChars.WILDCARD_SINGLE:
@@ -218,9 +238,7 @@ def _field_string_matcher(value: SigmaString) -> Callable[[str], bool]:
             parts.append(re.escape(part))
         else:  # placeholder: unknown value
             parts.append(".*")
-    flags = re.DOTALL if isinstance(value, SigmaCasedString) else re.DOTALL | re.IGNORECASE
-    regex = re.compile("".join(parts), flags)
-    return lambda v: regex.fullmatch(v) is not None
+    return "".join(parts)
 
 
 def _field_value_matcher(value) -> Callable[[str], bool]:
@@ -289,7 +307,9 @@ def _compile(node) -> Matcher:
         subs = [_compile(a) for a in node.args]
         return lambda text: all(m(text) for m in subs)
     if isinstance(node, ConditionOR):
-        subs = [_compile(a) for a in node.args]
+        subs = _compile_or(node.args)
+        if len(subs) == 1:
+            return subs[0]
         return lambda text: any(m(text) for m in subs)
     if isinstance(node, ConditionNOT):
         sub = _compile(node.args[0])
@@ -302,12 +322,173 @@ def _compile(node) -> Matcher:
     raise UnsupportedSigmaFeature(f"condition node {type(node).__name__}")
 
 
+def _compile_or(args) -> List[Matcher]:
+    """Matchers of the arguments of an OR. Plain string values of the same kind
+    (keywords, or one field; same case sensitivity) are joined into one regex
+    alternation, which matches exactly when one of them matches: one regex call
+    instead of one per value (e.g. a rule with 100 user agents)."""
+    groups = {}
+    subs = []
+    for a in args:
+        plain = isinstance(a, (ConditionFieldEqualsValueExpression, ConditionValueExpression))
+        if plain and isinstance(a.value, SigmaString):
+            if isinstance(a, ConditionValueExpression):
+                key = ("keyword", None)
+            else:
+                # fields not mapped to a web field are all loose: one group
+                key = ("field", _WEB_FIELD_OF.get((a.field or "").lower()))
+            groups.setdefault(key + (isinstance(a.value, SigmaCasedString),), []).append(a)
+        else:
+            subs.append(_compile(a))
+    for (kind, web_key, _), nodes in groups.items():
+        if len(nodes) == 1:
+            subs.append(_compile(nodes[0]))
+        else:
+            subs.append(_joined_matcher([n.value for n in nodes], kind == "keyword", web_key))
+    return subs
+
+
+def _joined_matcher(values: List[SigmaString], keyword: bool, web_key: Optional[str]) -> Matcher:
+    flags = _string_flags(values[0])
+    patterns = [_string_pattern(v, keyword) for v in values]
+    if _ANY in patterns:
+        loose = lambda text: True
+    else:
+        patterns = [p for p in patterns if p is not None]
+        if not patterns:
+            loose = _never
+        else:
+            regex = re.compile("|".join(f"(?:{p})" for p in patterns), flags)
+            loose = lambda text: regex.search(text) is not None
+    if web_key is None:
+        return loose
+    exact = re.compile("|".join(f"(?:{_field_string_pattern(v)})" for v in values), flags)
+
+    def match(text: str) -> bool:
+        fields = web_fields(getattr(text, "event", None))
+        if fields is None:
+            return loose(text)
+        return exact.fullmatch(fields[web_key]) is not None
+
+    return match
+
+
 def build_matcher(sigma_rule: SigmaRule) -> Matcher:
     """Compile all conditions of a Sigma rule into one matcher (conditions are OR-ed)."""
     matchers = [_compile(c.parsed) for c in sigma_rule.detection.parsed_condition]
     if len(matchers) == 1:
         return matchers[0]
     return lambda text: any(m(text) for m in matchers)
+
+
+# ----------------------------------------------------------------------
+# Prefilter (speed only, never changes a result): literals a line must contain
+# for the rule to be able to match it, as clauses. required_literals() gives
+# clauses C1..Cn (sets of lowercase literals) such that: if the matcher is True
+# for a line whose match text is ASCII, then text.lower() contains at least one
+# literal of EVERY clause. None = no such guarantee (the rule is always
+# evaluated); an empty clause = the rule can never match.
+#   - a plain value: one clause with its longest literal part (wildcards and
+#     placeholders skipped); the regex contains that literal, case-insensitive
+#     (or cased), so it appears in the text, and in the lowered text once lowered;
+#   - AND: the clauses of all arguments (every argument is necessary);
+#   - OR (and the OR of several conditions): one clause, the union of one clause
+#     of each argument (the most selective); no clause if an argument has none;
+#   - NOT, regular expressions, CIDR, a value of only wildcards: no clause.
+# Only ASCII literals are used, and the caller skips the prefilter for lines with
+# non-ASCII text: re.IGNORECASE folds some non-ASCII letters onto ASCII ones (e.g.
+# U+017F onto "s", U+212A onto "k") where str.lower() does not. A web field value
+# is matched on its own part of the message, whose uri / uri_query may end with the
+# decoded payload joined by a space (web_fields); a literal with whitespace could
+# span that join, so for mapped web fields a piece without whitespace is used.
+
+Clause = frozenset
+Clauses = tuple           # () = no guarantee
+_NEVER = frozenset()      # a clause no line can satisfy
+
+
+def _string_literal(value: SigmaString, web_field: bool) -> Optional[Clause]:
+    tokens = list(value.s)
+    if not tokens:
+        return _NEVER   # an exact empty value never matches (loose); a web field "" may: see caller
+    best = ""
+    for part in tokens:
+        if not isinstance(part, str):
+            continue
+        # web field: a piece without whitespace (any piece of the literal is in
+        # the field value too, and cannot span the " " before the decoded payload)
+        for piece in (part.split() if web_field else [part]):
+            if len(piece) > len(best):
+                best = piece
+    if not best or not best.isascii():
+        return None
+    return frozenset([best.lower()])
+
+
+def _value_literals(value, web_field: bool = False) -> Optional[Clause]:
+    if isinstance(value, SigmaString):
+        if web_field and not list(value.s):
+            return None   # `field: ''` is true on a web line whose field is empty
+        return _string_literal(value, web_field)
+    if isinstance(value, SigmaNumber):
+        number = str(value.number)
+        return frozenset([number]) if number.isascii() else None
+    if isinstance(value, SigmaNull):
+        return _NEVER
+    if isinstance(value, SigmaExpansion):
+        subs = [_value_literals(v, web_field) for v in value.values]
+        return None if any(s is None for s in subs) else frozenset().union(*subs)
+    return None   # regular expression, CIDR
+
+
+def _selectivity(clause: Clause):
+    """Sort key, most selective first: an empty clause, then the longest
+    shortest literal, then the fewest literals."""
+    if not clause:
+        return (0, 0, 0)
+    return (1, -min(len(x) for x in clause), len(clause))
+
+
+def _any_of(branches: List[Clauses]) -> Clauses:
+    """Clauses of an OR: one clause from each branch, joined (a single branch
+    keeps all its clauses)."""
+    if any(not b for b in branches):
+        return ()
+    if len(branches) == 1:
+        return branches[0]
+    return (frozenset().union(*(min(b, key=_selectivity) for b in branches)),)
+
+
+def _literals(node) -> Clauses:
+    if isinstance(node, ConditionAND):
+        clauses = []
+        for a in node.args:
+            for c in _literals(a):
+                if c not in clauses:
+                    clauses.append(c)
+        return tuple(clauses)
+    if isinstance(node, ConditionOR):
+        return _any_of([_literals(a) for a in node.args])
+    if isinstance(node, ConditionFieldEqualsValueExpression):
+        web_field = _WEB_FIELD_OF.get((node.field or "").lower()) is not None
+        clause = _value_literals(node.value, web_field)
+    elif isinstance(node, ConditionValueExpression):
+        clause = _value_literals(node.value)
+    else:   # NOT and anything else
+        return ()
+    return () if clause is None else (clause,)
+
+
+def required_literals(sigma_rule: SigmaRule) -> Optional[Clauses]:
+    """Prefilter of a Sigma rule (see above): None, or clauses of lowercase
+    literals; a matching line contains one literal of every clause."""
+    clauses = _any_of([_literals(c.parsed) for c in sigma_rule.detection.parsed_condition])
+    if not clauses:
+        return None
+    if _NEVER in clauses:
+        return (_NEVER,)
+    # inside an OR only one clause survives; at the top, order for early exit
+    return tuple(sorted(clauses, key=_selectivity))
 
 
 # ----------------------------------------------------------------------
@@ -373,16 +554,28 @@ _HOST_CATEGORIES = ("process_creation", "file_event", "network_connection")
 _HOST_SERVICES = ("auditd",)
 
 
+_LOG_KIND_CACHE = "_sigma_log_kind"
+
+
+def _log_kind(low_level_event):
+    """(is web log line, is syslog line), computed once per line and cached on
+    the event: every gated rule asks it again for every line (millions of calls)."""
+    kind = low_level_event.__dict__.get(_LOG_KIND_CACHE)
+    if kind is None:
+        parser, path = _parser_and_path(low_level_event)
+        log_line = parser not in _NOT_A_LOG_LINE
+        kind = (parser in _WEB_PARSERS or (log_line and any(f in path for f in _WEB_FILES)),
+                parser in _AUTH_PARSERS or (log_line and any(f in path for f in _AUTH_FILES)))
+        low_level_event.__dict__[_LOG_KIND_CACHE] = kind
+    return kind
+
+
 def is_web_event(low_level_event) -> bool:
-    parser, path = _parser_and_path(low_level_event)
-    return parser in _WEB_PARSERS or (
-        parser not in _NOT_A_LOG_LINE and any(f in path for f in _WEB_FILES))
+    return _log_kind(low_level_event)[0]
 
 
 def is_syslog_event(low_level_event) -> bool:
-    parser, path = _parser_and_path(low_level_event)
-    return parser in _AUTH_PARSERS or (
-        parser not in _NOT_A_LOG_LINE and any(f in path for f in _AUTH_FILES))
+    return _log_kind(low_level_event)[1]
 
 
 def logsource_filter(sigma_rule: SigmaRule):
@@ -437,7 +630,8 @@ class SigmaAdapter(RuleAdapter):
             description=(sigma_rule.description or "").strip(),
             category=_category(sigma_rule),
             detection=DetectionDefinition(keywords=[], matcher=matcher,
-                                          event_filter=logsource_filter(sigma_rule)),
+                                          event_filter=logsource_filter(sigma_rule),
+                                          prefilter=required_literals(sigma_rule)),
             status=_status(sigma_rule),
             level=_level(sigma_rule),
             author=sigma_rule.author,

@@ -127,7 +127,8 @@ def main():
     pipeline.write_timeline(merged_high_timelines, output_path)
 
     # Event reconstruction (grouped version, always written): adjacent events with
-    # the same type become one event (first event + ids/count), saved as <name>_grouped.<ext>
+    # the same type become one event (first event + count, first_event_id/last_event_id),
+    # saved as <name>_grouped.<ext>
     grouped_high_timelines = pipeline.reconstruct(merged_high_timelines)
     grouped_output_path = pipeline.grouped_path(output_path)
     print(f"Writing grouped results to {format_label} file: {grouped_output_path} ...")

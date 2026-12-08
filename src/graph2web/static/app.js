@@ -80,6 +80,7 @@ const state = {
   db: null,
   dbPrefix: "sigmadft-",  // only databases with this prefix are listed (from /api/connection)
   fullData: null,        // {nodes, edges} of the whole database
+  fullStale: null,       // case whose fullData predates its last event reconstruction
   view: "full",          // "full" | "query" (a Cypher result or the high-level event chain)
   viewName: "",          // what the "query" view shows, e.g. "Query result"
   graph: null,
@@ -316,8 +317,11 @@ function isAnomaly(labels, p) {
   let cand = event ? p.sigmadft_type_candidate : p.type_candidate;
   if (typeof cand === "string") { try { cand = JSON.parse(cand); } catch (_) { cand = null; } }
   const levels = cand && typeof cand === "object" ? Object.values(cand).map((c) => c && c.level) : [];
-  if (!levels.length || levels.some((l) => !(l in LEVEL_RANK))) return true;   // a rule without a level
-  return Math.max(...levels.map((l) => LEVEL_RANK[l])) > LEVEL_RANK.informational;
+  // Same rule as pipeline.event_level: the highest level among the rules; "no level"
+  // (an anomaly) only if none of them has one
+  const known = levels.filter((l) => l in LEVEL_RANK);
+  if (!known.length) return true;
+  return Math.max(...known.map((l) => LEVEL_RANK[l])) > LEVEL_RANK.informational;
 }
 
 function nodeColor(attrs) {
@@ -1671,14 +1675,78 @@ function eventSummary(a) {
   return parts;
 }
 
-function hleSummary(a) {
+// First and last member event of a high-level event (older graphs: the ids list)
+function hleEnds(p) {
+  if (p.first_event_id != null) return [p.first_event_id, p.last_event_id];
+  return Array.isArray(p.ids) && p.ids.length ? [p.ids[0], p.ids[p.ids.length - 1]] : [null, null];
+}
+
+// Member events of a high-level event, listed on demand (Show member events): from
+// Neo4j through CONTAINS (read-only Cypher, the first MEMBER_LIMIT by time), or for
+// a part of HLE per actor (not in Neo4j) from its CONTAINS in the view
+const MEMBER_LIMIT = 500;
+const MEMBER_QUERY = "MATCH (h:HighLevelEvent {hle_id: $hle})-[:CONTAINS]->(e:Event) "
+  + "WITH e ORDER BY coalesce(e.datetime, ''), e.event_id "
+  + "WITH collect(e.event_id) AS ids RETURN size(ids) AS total, ids[..$limit] AS ids";
+
+function memberBlock(nodeId, p) {
+  const block = el("div", "block");
+  const btn = el("button", null, "Show member events");
+  btn.type = "button";
+  const out = el("div");
+  block.append(el("h3", null, "Member events"), btn, out);
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "Loading…";
+    out.replaceChildren();
+    const db = state.db;
+    let ids = [], total = 0;
+    try {
+      if (String(nodeId).startsWith("split:")) {   // HLE per actor part: its view CONTAINS
+        state.graph.forEachOutEdge(nodeId, (e, ea, s, t, sa, ta) => { if (ea.relType === "CONTAINS") ids.push(Number(ta.props.event_id)); });
+        ids.sort((x, y) => x - y);
+        total = ids.length;
+        ids = ids.slice(0, MEMBER_LIMIT);
+      } else {
+        const res = await api("/api/cypher", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ db, query: MEMBER_QUERY, params: { hle: p.hle_id, limit: MEMBER_LIMIT } }),
+        });
+        if (db !== state.db) return;
+        const row = res.rows[0] || [0, []];
+        [total, ids] = [row[0] || 0, row[1] || []];
+      }
+    } catch (err) {
+      out.append(el("p", "more", `Could not load the member events: ${err.message}`));
+      btn.disabled = false;
+      btn.textContent = "Show member events";
+      return;
+    }
+    btn.hidden = true;
+    // events of the graph are links (select them); the others are plain ids
+    const byEventId = new Map();
+    state.graph.forEachNode((id, a) => { if (a.isEvent && a.props.event_id != null) byEventId.set(Number(a.props.event_id), id); });
+    const ul = el("ul", "member-list");
+    for (const n of ids) {
+      const id = byEventId.get(Number(n));
+      ul.append(id ? nodeLink(id) : el("li", "more", `LLE ${n}: not loaded in the graph`));
+    }
+    out.append(el("p", "more", total > ids.length
+      ? `First ${ids.length.toLocaleString()} of ${total.toLocaleString()} by time` : `${total.toLocaleString()} by time`), ul);
+  });
+  return block;
+}
+
+function hleSummary(a, nodeId) {
   const p = a.props;
   const parts = [];
   const range = p.date_time_min === p.date_time_max
     ? formatTime(p.date_time_min) : `${formatTime(p.date_time_min)} to ${formatTime(p.date_time_max)}`;
+  const [first, last] = hleEnds(p);
+  const count = Number(p.count ?? 0).toLocaleString();
   parts.push(facts([
     ["Time", range],
-    ["Events", `${p.count}: ${(p.ids || []).join(", ")}`],
+    ["Events", first == null ? count : first === last ? `${count} (LLE ${first})` : `${count} (LLE ${first} … LLE ${last})`],
     ["Category", p.category],
     ["Actors", p.actor_count],
   ]));
@@ -1699,7 +1767,7 @@ function hleSummary(a) {
     for (const x of actors) {
       const tr = document.createElement("tr");
       tr.append(el("td", null, `${x.kind === "ip" ? "IP" : "User"} ${x.value}`),
-        el("td", null, x.event_ids.join(", ")),
+        el("td", null, Number(x.event_count ?? (x.event_ids || []).length).toLocaleString()),
         el("td", null, formatTime(x.first_seen).slice(11)),
         el("td", null, formatTime(x.last_seen).slice(11)));
       table.append(tr);
@@ -1707,6 +1775,7 @@ function hleSummary(a) {
     block.append(el("h3", null, "Actors"), table);
     parts.push(block);
   }
+  parts.push(memberBlock(nodeId, p));
   const keys = parseJSON(p.keys) || {};
   if (Object.keys(keys).length) {
     const block = el("div", "block");
@@ -1753,7 +1822,7 @@ function renderDetails() {
     const a = g.getNodeAttributes(sel.id);
     parts.push(kindLine(a), el("h2", "title", fullCaption(a.labels, a.props)), pathPickButtons(sel.id));
     if (a.fixed) parts.push(el("p", "pinned", "Pinned where you dragged it (force-directed layout). Double-click the node to release it."));
-    if (a.nodeLabel === "HighLevelEvent") parts.push(...hleSummary(a));
+    if (a.nodeLabel === "HighLevelEvent") parts.push(...hleSummary(a, sel.id));
     else if (a.isEvent) parts.push(...eventSummary(a));
     else parts.push(...entitySummary(sel.id), ...profileSummary(sel.id));
     parts.push(...centralitySummary(sel.id));
@@ -1988,13 +2057,39 @@ async function runCypher() {
 // HighLevelEvent node of the case and the FOLLOWED_BY relationships between them,
 // taken from the loaded case graph (no query; a lone HLE without FOLLOWED_BY stays).
 // Shown like a query result, with Back to full graph.
-function showHleChain() {
+// After Event reconstruction the loaded case graph is stale (state.fullStale =
+// the case): the chain is then read from Neo4j (read-only Cypher, one row) and
+// the whole case graph is loaded again only on Back to full graph.
+const HLE_CHAIN_QUERY = "MATCH (h:HighLevelEvent) "
+  + "OPTIONAL MATCH (h)-[r:FOLLOWED_BY]->(:HighLevelEvent) "
+  + "RETURN collect(DISTINCT h) AS hles, collect(r) AS followed_by";
+
+async function showHleChain() {
   const d = state.fullData;
   if (!d) return;
-  const nodes = d.nodes.filter((n) => n.labels.includes("HighLevelEvent"));
+  let nodes, edges;
+  if (state.fullStale === state.db) {
+    setStatus("Loading high-level event chain…");
+    const db = state.db;
+    try {
+      const res = await api("/api/cypher", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ db, query: HLE_CHAIN_QUERY }),
+      });
+      if (db !== state.db) return;
+      nodes = res.nodes.filter((n) => n.labels.includes("HighLevelEvent"));
+      const ids = new Set(nodes.map((n) => n.id));
+      edges = res.edges.filter((e) => e.type === "FOLLOWED_BY" && ids.has(e.source) && ids.has(e.target));
+    } catch (err) {
+      setStatus(`High-level event chain failed: ${err.message}`, true);
+      return;
+    }
+  } else {
+    nodes = d.nodes.filter((n) => n.labels.includes("HighLevelEvent"));
+    const ids = new Set(nodes.map((n) => n.id));
+    edges = d.edges.filter((e) => e.type === "FOLLOWED_BY" && ids.has(e.source) && ids.has(e.target));
+  }
   if (!nodes.length) { setStatus("No high-level events yet: run Event reconstruction first", true); return; }
-  const ids = new Set(nodes.map((n) => n.id));
-  const edges = d.edges.filter((e) => e.type === "FOLLOWED_BY" && ids.has(e.source) && ids.has(e.target));
   state.view = "query";
   state.viewName = "High-level event chain";
   setAnalysisOpen(false);
@@ -2006,6 +2101,7 @@ function showHleChain() {
 }
 
 function backToFull() {
+  if (state.fullStale === state.db) { loadGraph(); return; }   // after reconstruction
   state.view = "full";
   $("view-banner").hidden = true;
   if (state.fullData) buildGraph(state.fullData);
@@ -2058,6 +2154,7 @@ function showCasePickerMessage(text, { busy = false, error = false } = {}) {
   list.setAttribute("aria-busy", String(busy));
   list.replaceChildren(list.querySelector("legend"), msg);
   $("btn-case-open").disabled = true;
+  $("btn-case-open").textContent = "Open case";
   showCaseDialog();
   if (!list.contains(document.activeElement)) $("btn-case-cancel").focus();
 }
@@ -2073,11 +2170,18 @@ function renderCaseSample() {
   const picked = $("case-list").querySelector("input:checked");
   $("case-sample").hidden = !picked;
   if (!picked) return;
+  // Open case waits for the size of the picked case, so a large one cannot be opened
+  // whole before summary mode is ticked for it. null = size unknown (stats failed): big.
+  const pending = !caseNodes.has(picked.value);
+  const open = $("btn-case-open");
+  open.disabled = pending;
+  open.textContent = pending ? "Checking size…" : "Open case";
   const nodes = caseNodes.get(picked.value);
-  const big = nodes !== undefined && nodes > SUMMARY_NODES;
+  const big = !pending && (nodes === null || nodes > SUMMARY_NODES);
   const rec = $("case-sample-rec");
   rec.hidden = !big;
-  rec.title = big ? `${nodes.toLocaleString()} nodes: loading all of them may run the browser out of memory` : "";
+  rec.title = !big ? "" : nodes === null ? "Size unknown: summary mode is the safe choice"
+    : `${nodes.toLocaleString()} nodes: loading all of them may run the browser and the server out of memory`;
   if (!caseSampleTouched) $("case-sample-on").checked = big;
   $("case-sample-k").disabled = !$("case-sample-on").checked;
 }
@@ -2155,7 +2259,11 @@ function openCasePicker(dbs) {
       sub.textContent = `${db === saved ? "Last opened · " : ""}${n("Event")} events, ${n("HighLevelEvent")} high-level events`
         + (s.nodes ? `, ${s.nodes.toLocaleString()} nodes` : "");
       renderCaseSample();
-    }).catch(() => { sub.textContent = db === saved ? "Last opened" : ""; });
+    }).catch(() => {
+      caseNodes.set(db, null);   // size unknown
+      sub.textContent = db === saved ? "Last opened · size unknown" : "Size unknown";
+      renderCaseSample();
+    });
     radio.addEventListener("change", renderCaseSample);
     radio.addEventListener("dblclick", () => $("case-form").requestSubmit());
     label.addEventListener("dblclick", () => $("case-form").requestSubmit());
@@ -2175,7 +2283,7 @@ function bindCasePicker() {
   $("case-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const picked = $("case-list").querySelector("input:checked");
-    if (!picked) return;
+    if (!picked || !caseNodes.has(picked.value)) return;   // size still loading (double click)
     let k = null;
     if (!$("case-sample").hidden && $("case-sample-on").checked) {
       k = readK($("case-sample-k"));
@@ -2311,6 +2419,7 @@ async function loadGraph(db = state.db) {
     await nextPaint();
     if (abort.signal.aborted) return;
     state.fullData = data;
+    state.fullStale = null;
     // Size of the whole case graph, shown in the Analysis case facts
     const skipped = Object.values(data.not_loaded || {});
     state.graphSize = { db: state.db, nodes: data.nodes.length, edges: data.edges.length,
@@ -2326,6 +2435,7 @@ async function loadGraph(db = state.db) {
     state.view = "full";
     $("view-banner").hidden = true;
     buildGraph(state.fullData);
+    renderCase();   // again: buttons that need the graph (state.graph) are enabled only now
     setStatus(state.db);
   } catch (err) {
     if (abort.signal.aborted) return;   // replaced by a newer load
@@ -2682,6 +2792,24 @@ async function reloadAfterJob(db) {
   if (state.db === db) await loadGraph();
 }
 
+// After Event reconstruction: show only the high-level event chain (not the whole
+// case graph again); the case graph is reloaded on Back to full graph.
+async function showChainAfterJob(db) {
+  if (state.db !== db) return;
+  state.fullStale = db;
+  await loadCaseInfo();   // stage = reconstructed
+  if (state.db === db) await showHleChain();
+}
+
+// After Anomaly detection: reload the case graph (:Detected rings) and color it by anomaly
+async function showAnomalyAfterJob(db) {
+  if (state.db !== db) return;
+  await loadCaseInfo();   // stage = detected first, or renderCase would fall back to Label
+  if (state.db !== db) return;
+  await loadGraph();
+  if (state.db === db && state.graph) setColorMode("anomaly");
+}
+
 async function runAnalysis(kind) {
   if (!state.db || caseState.busy) return;
   caseState.error = "";
@@ -2693,7 +2821,8 @@ async function runAnalysis(kind) {
     const res = await api(`/api/cases/${encodeURIComponent(db)}/${kind}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body,
     });
-    await followJob(res.job, { onDone: () => reloadAfterJob(db) });
+    const onDone = kind === "reconstruct" ? showChainAfterJob : kind === "detect" ? showAnomalyAfterJob : reloadAfterJob;
+    await followJob(res.job, { onDone: () => onDone(db) });
   } catch (err) {
     caseState.error = `${JOB_NAMES[kind]}: ${err.message}`;
     setStatus(caseState.error, true);
@@ -2809,7 +2938,14 @@ async function submitNewCase() {
   await followJob(res.job, {
     prefix,
     onDone: async () => {
-      await loadGraph(res.db);
+      // A large case opens in summary mode (as Choose a case recommends): the whole
+      // graph of a few hundred thousand events does not fit in the server's memory
+      let nodes = Infinity;   // size unknown: the safe choice is summary mode
+      try { nodes = (await api(`/api/stats?db=${encodeURIComponent(res.db)}`)).nodes || 0; } catch (_) { /* keep */ }
+      if (Number.isFinite(nodes)) caseNodes.set(res.db, nodes);
+      const savedK = Number(localStorage.getItem("graph2web.sampleK"));
+      const k = Number.isInteger(savedK) && savedK >= 1 ? savedK : DEFAULT_SAMPLE_K;
+      openCase(res.db, nodes > SUMMARY_NODES ? k : null);
     },
   });
 }
@@ -2891,7 +3027,8 @@ function toggleDrawer(open) {
 const TL_PAGE = 100; // rows shown at once; the export has them all
 const TL_WIDTHS = {
   id: 64, date_time_min: 250, date_time_max: 250, evidence_message: 460, type_candidate: 260,
-  type: 200, description: 280, category: 130, plugin: 150, files: 220, keys: 260, count: 64, ids: 180,
+  type: 200, description: 280, category: 130, plugin: 150, files: 220, keys: 260, count: 64,
+  first_event_id: 130, last_event_id: 130,
   actor: 300, "anomaly activity": 150, "unrecognized activity": 170, "total activities": 150,
   rank: 64, name: 340, label: 130, degree: 90, betweenness: 120, pagerank: 110, closeness: 110,
   "first seen": 170, "last seen": 170, "active span": 120, "highest level": 120, "top event types": 360,
@@ -2905,7 +3042,7 @@ const TL_WIDTHS = {
 const ACTOR_FIELDS = ["actor", "anomaly activity", "unrecognized activity", "total activities"];
 const ACTOR_NUM = new Set(ACTOR_FIELDS.slice(1));
 const ACTOR_RELS = { IPAddress: new Set(["REQUEST", "CONNECT"]), User: new Set(["PERFORMED"]) };
-const TL_MONO = new Set(["evidence_message", "type_candidate", "keys", "ids", "files"]);
+const TL_MONO = new Set(["evidence_message", "type_candidate", "keys", "files"]);
 const timeline = { db: null, data: null, loading: false, error: "", mode: "events", rows: [], nodeOf: new Map(), frame: 0, fields: [], page: 0 };
 
 function timelineOpen() { return !$("timeline-panel").classList.contains("collapsed"); }
@@ -2918,32 +3055,94 @@ function toggleTimeline(open) {
   if (willOpen) { loadTimeline(); scheduleTimeline(); }
 }
 
-// A (re)loaded case (also after an analysis step) fetches its rows again
+// A (re)loaded case (also after an analysis step) fetches its rows again; the rows
+// are fetched when the drawer is open and the graph is (re)built (renderTimeline)
 function resetTimeline() {
   timeline.db = state.db;
   timeline.data = null;
   timeline.error = "";
   timeline.page = 0;
-  if (timelineOpen()) loadTimeline();
+  scheduleTimeline();
+}
+
+// Rows are fetched only for the Event / HighLevelEvent nodes of the active graph
+// (POST /api/timeline with their ids), not for every line of the case: a case of a
+// few hundred thousand lines does not fit in memory as rows. Fetched rows are kept
+// (timeline.data.events / .hles: id -> row) until the case or its analysis changes;
+// a new graph (query, chain, back to full graph) fetches only the ids it lacks.
+const TL_FETCH = 20000;   // ids per request
+
+function timelineKey() {
+  const info = caseState.info;
+  return `${state.db}|${info ? `${info.detected_at || ""}|${info.reconstructed_at || ""}` : ""}`;
+}
+
+function neededTimelineIds() {
+  const want = { events: [], hles: [] };
+  const g = state.graph, d = timeline.data;
+  if (!g) return want;
+  g.forEachNode((id, a) => {
+    const kind = a.isEvent ? "events" : a.nodeLabel === "HighLevelEvent" ? "hles" : null;
+    if (!kind) return;
+    const n = Number(kind === "events" ? a.props.event_id : a.props.hle_id);
+    if (!Number.isInteger(n)) return;   // e.g. the parts of HLE per actor ("12a")
+    if (!d || (!d[kind].has(n) && !d.missing[kind].has(n))) want[kind].push(n);
+  });
+  return want;
 }
 
 async function loadTimeline() {
   const db = state.db;
-  if (!db || timeline.loading || (timeline.data && timeline.db === db)) return;
+  if (!db || timeline.loading) return;
+  const key = timelineKey();
+  if (timeline.db !== db || timeline.key !== key) {
+    timeline.db = db;
+    timeline.key = key;
+    timeline.data = null;
+    timeline.error = "";
+  }
+  const want = neededTimelineIds();
+  if (timeline.data && !want.events.length && !want.hles.length) return;
   timeline.loading = true;
   timeline.error = "";
   scheduleTimeline();
   try {
-    const data = await api(`/api/timeline?db=${encodeURIComponent(db)}`);
-    if (db !== state.db) return;
-    timeline.db = db;
-    timeline.data = data;
+    const chunks = [];
+    for (let i = 0; i < want.events.length; i += TL_FETCH) chunks.push({ events: want.events.slice(i, i + TL_FETCH), hles: [] });
+    for (let i = 0; i < want.hles.length; i += TL_FETCH) chunks.push({ events: [], hles: want.hles.slice(i, i + TL_FETCH) });
+    if (!chunks.length) chunks.push({ events: [], hles: [] });   // a graph without events: the columns only
+    for (const chunk of chunks) {
+      const res = await api("/api/timeline", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ db, ...chunk }),
+      });
+      if (db !== state.db || key !== timeline.key) return;
+      if (!timeline.data) {
+        timeline.data = { fields: res.fields, grouped_fields: res.grouped_fields, hlesAvailable: res.hles_available,
+          events: new Map(), hles: new Map(), missing: { events: new Set(), hles: new Set() } };
+      }
+      const d = timeline.data;
+      for (const row of res.events) d.events.set(Number(row.id), row);
+      for (const row of res.hles) d.hles.set(Number(row.id), row);
+      // ids without a row are not asked for again (e.g. HLEs before reconstruction)
+      for (const kind of ["events", "hles"]) chunk[kind].forEach((n) => { if (!d[kind].has(n)) d.missing[kind].add(n); });
+      scheduleTimeline();
+    }
   } catch (err) {
     if (db === state.db) timeline.error = `Timeline unavailable: ${err.message}`;
   } finally {
     timeline.loading = false;
-    if (db !== state.db) loadTimeline(); else scheduleTimeline();
+    if (db !== state.db || timelineKey() !== timeline.key) loadTimeline(); else scheduleTimeline();
   }
+}
+
+// Output order of two rows (_order from the server: a list compared element by element)
+function compareOrder(a, b) {
+  const x = a._order || [], y = b._order || [];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? -Infinity) !== (y[i] ?? -Infinity)) return (x[i] ?? -Infinity) < (y[i] ?? -Infinity) ? -1 : 1;
+  }
+  return 0;
 }
 
 function setTimelineMode(mode) {
@@ -3001,11 +3200,16 @@ function timelineRows() {
   });
   // HLE per actor view: its own rows (the parts carry their node)
   const split = state.view === "query" && state.viewName === SPLIT_VIEW && state.split.result;
+  const rowsOf = (rows, ids) => {
+    const out = [];
+    for (const n of ids.keys()) { const row = rows.get(n); if (row) out.push(row); }
+    return out.sort(compareOrder);
+  };
   return {
     nodeOf,
-    events: data.events.filter((row) => nodeOf.events.has(Number(row.id))),
+    events: rowsOf(data.events, nodeOf.events),
     hles: split ? split.rows.filter((row) => g.hasNode(row.node) && !nodeHidden(row.node))
-      : data.hles.filter((row) => nodeOf.hles.has(Number(row.id))),
+      : rowsOf(data.hles, nodeOf.hles),
   };
 }
 
@@ -3213,7 +3417,7 @@ function renderProfileStep() {
 // ---------------------------------------------------------------------------
 const SPLIT_VIEW = "HLE per actor";
 const SPLIT_EXPORT_FIELDS = ["id", "parent_hle_id", "actor", "actor_type", "date_time_min", "date_time_max", "type",
-                             "category", "description", "count", "ids"];
+                             "category", "description", "count", "first_event_id", "last_event_id"];
 
 function computeSplit() {
   const d = state.fullData, key = state.split.key;
@@ -3264,12 +3468,13 @@ function computeSplit() {
           hle_id: `${h.props.hle_id}${suffix}`, parent_hle_id: h.props.hle_id,
           actor: name(actor), actor_type: actorLabel || "-",
           type: h.props.type, category: h.props.category, description: h.props.description,
-          type_candidate: h.props.type_candidate, count: evs.length, ids: evs.map(evId),
+          type_candidate: h.props.type_candidate, count: evs.length,
+          first_event_id: evId(evs[0]), last_event_id: evId(evs[evs.length - 1]),
           date_time_min: times[0], date_time_max: times[times.length - 1],
           timestamp_min: stamps[0], timestamp_max: stamps[stamps.length - 1],
           actor_count: actor ? 1 : 0,
           actor_details: actor ? JSON.stringify([{ kind: actorLabel === "IPAddress" ? "ip" : "user", value: name(actor),
-            event_ids: evs.map(evId), event_count: evs.length, first_seen: times[0], last_seen: times[times.length - 1] }]) : "[]",
+            event_count: evs.length, first_seen: times[0], last_seen: times[times.length - 1] }]) : "[]",
         },
       });
     });
@@ -3318,7 +3523,7 @@ function showSplit() {
 function exportSplit(format) {
   const r = state.split.result;
   if (!r || !state.db) return;
-  const rows = r.rows.map((p) => Object.fromEntries(SPLIT_EXPORT_FIELDS.map((f) => [f, f === "ids" && format === "csv" ? JSON.stringify(p.ids) : p[f]])));
+  const rows = r.rows.map((p) => Object.fromEntries(SPLIT_EXPORT_FIELDS.map((f) => [f, p[f]])));
   downloadTable("hle_per_actor", format, SPLIT_EXPORT_FIELDS, rows, "per-actor high-level events", false);
 }
 
@@ -3330,9 +3535,11 @@ function renderSplitStep() {
   document.querySelectorAll("#split-key button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.key === sp.key)));
   $("step-split").classList.toggle("locked", !reconstructed);
   $("step-split").classList.toggle("done", Boolean(r && reconstructed));
-  $("btn-split").disabled = !reconstructed || !state.fullData || caseState.busy;
+  const stale = state.fullStale === state.db;   // new HLEs not in the loaded graph yet
+  $("btn-split").disabled = !reconstructed || !state.fullData || caseState.busy || stale;
   $("btn-split-json").disabled = $("btn-split-csv").disabled = !r;
   $("split-status").textContent = !reconstructed ? "Needs event reconstruction first (step 2)."
+    : stale ? "Back to full graph first: it loads the new high-level events with their events."
     : r ? `${r.hles} high-level events → ${r.parts} per actor (${r.split} split), ${r.chains} actor chains (${r.key === "ip" ? "IP first" : "user first"}).`
     : "Not run yet. Splits each high-level event by the actor of its events, one chain per actor.";
 }
@@ -4368,7 +4575,7 @@ function renderTimeline() {
   // High-level events exist only after event reconstruction: known from the case
   // stage right away (the drawer may be closed, rows not fetched yet), else from the rows
   const info = caseState.info;
-  const hlesAvailable = info && info.stage ? info.stage === "reconstructed" : Boolean(data && data.hles.length);
+  const hlesAvailable = info && info.stage ? info.stage === "reconstructed" : Boolean(data && data.hlesAvailable);
   const hlesKnown = Boolean(info && info.stage) || Boolean(data);
   if (hlesKnown && !hlesAvailable && timeline.mode === "hles") { setTimelineMode("events"); return; }
   const hleBtn = document.querySelector('#timeline-tabs [data-mode="hles"]');
@@ -4427,6 +4634,9 @@ function renderTimeline() {
   $("temporal-bar").hidden = !tempMode || !timelineOpen();
   if (tempMode && timelineOpen()) renderTemporalBar();
   if (!timelineOpen()) return;
+  // Rows of nodes new to the graph (another view, a reloaded case); not retried after an error
+  if ((mode === "events" || mode === "hles") && !timeline.loading
+    && !(timeline.error && timeline.key === timelineKey())) loadTimeline();
   const c = state.centrality;
   if (centMode) {
     renderCentralityBar();
@@ -4580,15 +4790,19 @@ function renderTimelineExport() {
     }
     return;
   }
+  // Low-level / high-level events: only once the result file exists (after anomaly
+  // detection / event reconstruction); a case not detected yet has nothing to export
+  const notDetected = Boolean(info) && info.stage !== "detected" && info.stage !== "reconstructed";
   const off = actorsMode ? !state.db || !state.graph
-    : !state.db || !info || caseState.busy || (hles && info.stage !== "reconstructed");
+    : !state.db || !info || caseState.busy || notDetected || (hles && info.stage !== "reconstructed");
   const what = !info ? "" : hles ? "every high-level event, as the SigmaDFT _grouped output"
-    : info.stage === "imported" ? `all ${Number(info.rows).toLocaleString()} log lines, analysis fields "-"`
-    : "every detected event, as the SigmaDFT output";
+    : "every log line, as the SigmaDFT output";
   for (const fmt of ["json", "csv"]) {
     const btn = $(`btn-export-${fmt}`);
     btn.disabled = off;
     btn.title = actorsMode ? `Download every actor of the ${state.view === "query" ? (state.viewName || "query result").toLowerCase() : "case graph"}, without the filters (${fmt.toUpperCase()})`
+      : notDetected ? "Run anomaly detection first (Analysis, step 1)"
+      : hles && info.stage !== "reconstructed" ? "Run event reconstruction first (Analysis, step 2)"
       : what ? `Download ${what} (${fmt.toUpperCase()})` : "Open a case first";
   }
 }

@@ -11,6 +11,11 @@ from sigmadft.utils.log_decoder import decode_payload
 
 num_supporting_events = 5
 
+# Attribute caching a line's match text ("{type} {evidence} {plugin}") on its event
+_MATCH_TEXT = "_match_text"
+# Its lowercase form for the rule prefilter (None for non-ASCII text)
+_MATCH_LOWER = "_match_lower"
+
 class EventText(str):
     """The per-row match text, carrying its LowLevelEvent so that an adapter
     matcher can use structured fields of the line (e.g. Sigma web fields)."""
@@ -94,16 +99,28 @@ class LowLevelTimeline:
 
         matcher = rule.detection.matcher
         event_filter = rule.detection.event_filter
+        prefilter = rule.detection.prefilter if matcher is not None else None
 
-        for event in self.events[start_id:end_id]:
-            # Logsource gating (Sigma rules): skip lines of another log type
-            if event_filter is not None and not event_filter(event):
-                continue
-            event_text = f"{event.type} {event.evidence} {event.plugin}"
+        for event in self._gated_events(start_id, end_id, event_filter):
+            # Match text of the line, built once and reused by every rule
+            event_text = event.__dict__.get(_MATCH_TEXT)
+            if event_text is None:
+                event_text = EventText(f"{event.type} {event.evidence} {event.plugin}", event)
+                event.__dict__[_MATCH_TEXT] = event_text
+                # Lowered text for the prefilter, only for ASCII text (None otherwise)
+                event.__dict__[_MATCH_LOWER] = event_text.lower() if event_text.isascii() else None
+
+            # Prefilter (speed only): the rule cannot match an ASCII line that
+            # misses every literal of one of its clauses (sigma.required_literals)
+            if prefilter is not None:
+                lowered = event.__dict__[_MATCH_LOWER]
+                if lowered is not None and not all(
+                        any(lit in lowered for lit in clause) for clause in prefilter):
+                    continue
 
             # Adapter-compiled matcher (e.g. Sigma rules) replaces keyword matching
             if matcher is not None:
-                if matcher(EventText(event_text, event)):
+                if matcher(event_text):
                     matching_events.append(event)
                 continue
 
@@ -124,6 +141,20 @@ class LowLevelTimeline:
                 matching_events.append(event)
 
         return matching_events
+
+    def _gated_events(self, start_id: int, end_id: int, event_filter) -> List[LowLevelEvent]:
+        """Lines of the range that pass the rule's logsource gating (Sigma rules:
+        skip lines of another log type). The filter depends on the line only, so
+        the list is built once per filter and reused by every rule that has it."""
+        if event_filter is None:
+            return self.events[start_id:end_id]
+        cache = self.__dict__.setdefault("_gated_cache", {})
+        key = (event_filter, start_id, end_id, len(self.events))
+        events = cache.get(key)
+        if events is None:
+            events = [e for e in self.events[start_id:end_id] if event_filter(e)]
+            cache[key] = events
+        return events
 
     def _apply_regex_matching(self, pattern: str, text: str) -> bool:
         """ "Apply regex pattern matching"""

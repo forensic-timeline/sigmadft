@@ -4,190 +4,65 @@
         "date_time_min": "2022-01-15T08:45:43.000000+00:00",
         "date_time_max": "2022-01-15T08:45:43.000000+00:00",
         "evidence_message": "http_request: GET / HTTP/1.1 from: 10.35.33.116 code: 200 user_agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) HeadlessChrome/95.0.4638.69 Safari/537.36",
-        "type_candidate": {
-            "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
-                "type": "Exploit Framework User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
-            }
-        },
-        "type": "Exploit Framework User Agent",
-        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
-        "category": "proxy",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\apache2\\\\intranet.price.fox.org-access.log.5",
-        "keys": {
-            "Request_URI": "/",
-            "HTTP_Method": "GET",
-            "Source_IP": "10.35.33.116",
-            "Response_Code": "200",
-            "User_Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) HeadlessChrome/95.0.4638.69 Safari/537.36"
-        }
+        "keys": "-"
     },
     "1": {
         "id": 2,
         "date_time_min": "2022-01-15T08:45:43.000000+00:00",
         "date_time_max": "2022-01-15T08:45:43.000000+00:00",
         "evidence_message": "http_request: GET /wp-content/themes/go/dist/css/design-styles/style-traditional.min.css?ver=1.5.1 HTTP/1.1 from: 10.35.33.116 code: 200 referer: http://intranet.price.fox.org/ user_agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) HeadlessChrome/95.0.4638.69 Safari/537.36",
-        "type_candidate": {
-            "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
-                "type": "Exploit Framework User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
-            }
-        },
-        "type": "Exploit Framework User Agent",
-        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
-        "category": "proxy",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\apache2\\\\intranet.price.fox.org-access.log.5",
-        "keys": {
-            "Request_URI": "/wp-content/themes/go/dist/css/design-styles/style-traditional.min.css?ver=1.5.1",
-            "HTTP_Method": "GET",
-            "Source_IP": "10.35.33.116",
-            "Response_Code": "200",
-            "User_Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) HeadlessChrome/95.0.4638.69 Safari/537.36"
-        }
+        "keys": "-"
     },
     "2": {
         "id": 3,
         "date_time_min": "2022-01-15T08:45:43.000000+00:00",
         "date_time_max": "2022-01-15T08:45:43.000000+00:00",
         "evidence_message": "http_request: GET /wp-content/themes/go/dist/css/style-shared.min.css?ver=1.5.1 HTTP/1.1 from: 10.35.33.116 code: 200 referer: http://intranet.price.fox.org/ user_agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) HeadlessChrome/95.0.4638.69 Safari/537.36",
-        "type_candidate": {
-            "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
-                "type": "Exploit Framework User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
-            }
-        },
-        "type": "Exploit Framework User Agent",
-        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
-        "category": "proxy",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\apache2\\\\intranet.price.fox.org-access.log.5",
-        "keys": {
-            "Request_URI": "/wp-content/themes/go/dist/css/style-shared.min.css?ver=1.5.1",
-            "HTTP_Method": "GET",
-            "Source_IP": "10.35.33.116",
-            "Response_Code": "200",
-            "User_Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) HeadlessChrome/95.0.4638.69 Safari/537.36"
-        }
+        "keys": "-"
     },
     "3": {
         "id": 4,
         "date_time_min": "2022-01-15T10:22:14.000000+00:00",
         "date_time_max": "2022-01-15T10:22:14.000000+00:00",
         "evidence_message": "http_request: GET / HTTP/1.1 from: 10.35.32.164 code: 200 user_agent: Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:86.0) Gecko/20100101 Firefox/86.0",
-        "type_candidate": {
-            "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
-                "type": "Exploit Framework User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
-            }
-        },
-        "type": "Exploit Framework User Agent",
-        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
-        "category": "proxy",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\apache2\\\\intranet.price.fox.org-access.log.5",
-        "keys": {
-            "Request_URI": "/",
-            "HTTP_Method": "GET",
-            "Source_IP": "10.35.32.164",
-            "Response_Code": "200",
-            "User_Agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:86.0) Gecko/20100101 Firefox/86.0"
-        }
+        "keys": "-"
     },
     "4": {
         "id": 5,
         "date_time_min": "2022-01-15T10:22:14.000000+00:00",
         "date_time_max": "2022-01-15T10:22:14.000000+00:00",
         "evidence_message": "http_request: GET /wp-content/themes/go/dist/css/design-styles/style-traditional.min.css?ver=1.5.1 HTTP/1.1 from: 10.35.32.164 code: 200 referer: http://intranet.price.fox.org/ user_agent: Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:86.0) Gecko/20100101 Firefox/86.0",
-        "type_candidate": {
-            "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
-                "type": "Exploit Framework User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
-            }
-        },
-        "type": "Exploit Framework User Agent",
-        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
-        "category": "proxy",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\apache2\\\\intranet.price.fox.org-access.log.5",
-        "keys": {
-            "Request_URI": "/wp-content/themes/go/dist/css/design-styles/style-traditional.min.css?ver=1.5.1",
-            "HTTP_Method": "GET",
-            "Source_IP": "10.35.32.164",
-            "Response_Code": "200",
-            "User_Agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:86.0) Gecko/20100101 Firefox/86.0"
-        }
+        "keys": "-"
     },
     "5": {
         "id": 6,
@@ -200,29 +75,14 @@
                 "source": "sigma",
                 "level": "medium"
             },
-            "sigma/web/proxy_generic/proxy_ua_apt.yml": {
-                "type": "APT User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
             "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
                 "type": "Exploit Framework User Agent",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
             }
         },
-        "type": "APT User Agent",
-        "description": "Detects suspicious user agent strings used in APT malware in proxy logs",
+        "type": "Exploit Framework User Agent",
+        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
         "category": "proxy",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\\\\\apache2\\\\\\\\intranet.price.fox.org-access.log.2",
@@ -245,29 +105,14 @@
                 "source": "sigma",
                 "level": "medium"
             },
-            "sigma/web/proxy_generic/proxy_ua_apt.yml": {
-                "type": "APT User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
             "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
                 "type": "Exploit Framework User Agent",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
             }
         },
-        "type": "APT User Agent",
-        "description": "Detects suspicious user agent strings used in APT malware in proxy logs",
+        "type": "Exploit Framework User Agent",
+        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
         "category": "proxy",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\\\\\apache2\\\\\\\\intranet.price.fox.org-access.log.2",
@@ -290,29 +135,14 @@
                 "source": "sigma",
                 "level": "medium"
             },
-            "sigma/web/proxy_generic/proxy_ua_apt.yml": {
-                "type": "APT User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
             "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
                 "type": "Exploit Framework User Agent",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
             }
         },
-        "type": "APT User Agent",
-        "description": "Detects suspicious user agent strings used in APT malware in proxy logs",
+        "type": "Exploit Framework User Agent",
+        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
         "category": "proxy",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\\\\\apache2\\\\\\\\intranet.price.fox.org-access.log.2",
@@ -335,29 +165,14 @@
                 "source": "sigma",
                 "level": "medium"
             },
-            "sigma/web/proxy_generic/proxy_ua_apt.yml": {
-                "type": "APT User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
             "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
                 "type": "Exploit Framework User Agent",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
             }
         },
-        "type": "APT User Agent",
-        "description": "Detects suspicious user agent strings used in APT malware in proxy logs",
+        "type": "Exploit Framework User Agent",
+        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
         "category": "proxy",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:evidences\\\\\\\\apache2\\\\\\\\intranet.price.fox.org-access.log.2",
@@ -402,11 +217,6 @@
         "type_candidate": {
             "sigma/fer_web/web_req_suspicious_ua.yml": {
                 "type": "HTTP Request with Suspicious User Agent",
-                "source": "sigma",
-                "level": "medium"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
                 "source": "sigma",
                 "level": "medium"
             }
@@ -464,11 +274,6 @@
                 "type": "Sysinfo Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Sysinfo Commands in HTTP Request",
@@ -499,11 +304,6 @@
                 "type": "Network Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Network Commands in HTTP Request",
@@ -534,16 +334,6 @@
                 "type": "File Read Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/linux/process_creation/proc_creation_lnx_system_network_discovery.yml": {
-                "type": "System Network Discovery - Linux",
-                "source": "sigma",
-                "level": "informational"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "File Read Commands in HTTP Request",
@@ -574,11 +364,6 @@
                 "type": "Network Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Network Commands in HTTP Request",
@@ -609,11 +394,6 @@
                 "type": "Process Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Process Commands in HTTP Request",
@@ -649,11 +429,6 @@
                 "type": "Sysinfo Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Filesystem Commands in HTTP Request",
@@ -689,11 +464,6 @@
                 "type": "File Read Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Local File Inclusion",
@@ -729,11 +499,6 @@
                 "type": "File Read Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Local File Inclusion",
@@ -764,11 +529,6 @@
                 "type": "Time-Temporal Information Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Time-Temporal Information Commands in HTTP Request",
@@ -799,11 +559,6 @@
                 "type": "Filesystem Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Filesystem Commands in HTTP Request",
@@ -834,11 +589,6 @@
                 "type": "File Read Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "File Read Commands in HTTP Request",
@@ -869,11 +619,6 @@
                 "type": "Database Commands in HTTP Request",
                 "source": "sigma",
                 "level": "critical"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             },
             "sigma/web/webserver_generic/web_sql_injection_in_access_logs.yml": {
                 "type": "SQL Injection Strings In URI",
@@ -909,11 +654,6 @@
                 "type": "File Read Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "File Read Commands in HTTP Request",
@@ -944,16 +684,6 @@
                 "type": "File Resource Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "File Resource Commands in HTTP Request",
@@ -1000,20 +730,10 @@
         "date_time_max": "2022-01-18T12:39:01.000000+00:00",
         "evidence_message": "[sudo] phopkins : TTY=pts/0 ; PWD=/home/phopkins ; USER=root ; COMMAND=/usr/bin/tail /var/log/syslog",
         "type_candidate": {
-            "sigma/fer_web/web_rce.yml": {
-                "type": "Remote Code Execution",
-                "source": "sigma",
-                "level": "medium"
-            },
             "sigma/linux/auditd/lnx_auditd_keylogging_with_pam_d.yml": {
                 "type": "Linux Keylogging with Pam.d",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Linux Keylogging with Pam.d",
@@ -1042,11 +762,6 @@
                 "type": "File Resource Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "File Resource Commands in HTTP Request",
@@ -1077,11 +792,6 @@
                 "type": "File Resource Commands in HTTP Request",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "File Resource Commands in HTTP Request",
@@ -1112,11 +822,6 @@
                 "type": "Shell Script Execution Commands in HTTP Request",
                 "source": "sigma",
                 "level": "critical"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Shell Script Execution Commands in HTTP Request",
@@ -1143,20 +848,10 @@
                 "source": "sigma",
                 "level": "high"
             },
-            "sigma/fer_web/web_rce.yml": {
-                "type": "Remote Code Execution",
-                "source": "sigma",
-                "level": "medium"
-            },
             "sigma/linux/auditd/lnx_auditd_keylogging_with_pam_d.yml": {
                 "type": "Linux Keylogging with Pam.d",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Sudo Command Executed in Web Directory",
@@ -1186,20 +881,10 @@
                 "source": "sigma",
                 "level": "critical"
             },
-            "sigma/fer_web/web_rce.yml": {
-                "type": "Remote Code Execution",
-                "source": "sigma",
-                "level": "medium"
-            },
             "sigma/linux/auditd/lnx_auditd_keylogging_with_pam_d.yml": {
                 "type": "Linux Keylogging with Pam.d",
                 "source": "sigma",
                 "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Sudo List Command Executed from Web Directory",
@@ -1229,16 +914,6 @@
                 "source": "sigma",
                 "level": "critical"
             },
-            "sigma/fer_web/web_lfi.yml": {
-                "type": "Local File Inclusion",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/fer_web/web_rce.yml": {
-                "type": "Remote Code Execution",
-                "source": "sigma",
-                "level": "medium"
-            },
             "sigma/linux/auditd/lnx_auditd_keylogging_with_pam_d.yml": {
                 "type": "Linux Keylogging with Pam.d",
                 "source": "sigma",
@@ -1248,11 +923,6 @@
                 "type": "Local System Accounts Discovery - Linux",
                 "source": "sigma",
                 "level": "low"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Sudo Read Command Executed from Web Directory",
@@ -1282,11 +952,6 @@
                 "source": "sigma",
                 "level": "critical"
             },
-            "sigma/fer_web/web_rce.yml": {
-                "type": "Remote Code Execution",
-                "source": "sigma",
-                "level": "medium"
-            },
             "sigma/linux/auditd/lnx_auditd_keylogging_with_pam_d.yml": {
                 "type": "Linux Keylogging with Pam.d",
                 "source": "sigma",
@@ -1296,11 +961,6 @@
                 "type": "System Network Discovery - Linux",
                 "source": "sigma",
                 "level": "informational"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
         "type": "Sudo Network Command Executed from Web Directory",
@@ -1404,35 +1064,13 @@
         "date_time_min": "2025-04-29T05:46:59.000000+00:00",
         "date_time_max": "2025-04-29T05:46:59.000000+00:00",
         "evidence_message": "http_request: GET /static/baseTemplate/assets/finalLoginPageCSS/200.css HTTP/1.1 from: 243.23.54.175 code: 200 referer: https://71.34.77.74:8090/ user_agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) Chrome/155.155.155.155 Safari/537.36",
-        "type_candidate": {
-            "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
-                "type": "Exploit Framework User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
-                "source": "sigma",
-                "level": "high"
-            }
-        },
-        "type": "Exploit Framework User Agent",
-        "description": "Detects suspicious user agent strings used by exploit / pentest frameworks like Metasploit in proxy logs",
-        "category": "proxy",
+        "type_candidate": "-",
+        "type": "unrecognized",
+        "description": "-",
+        "category": "-",
         "plugin": "LOG-Apache Access Log-text/apache_access",
         "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\usr\\local\\lscp\\cyberpanel\\logs\\access.log",
-        "keys": {
-            "Request_URI": "/static/baseTemplate/assets/finalLoginPageCSS/200.css",
-            "HTTP_Method": "GET",
-            "Source_IP": "243.23.54.175",
-            "Response_Code": "200",
-            "User_Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML  like Gecko) Chrome/155.155.155.155 Safari/537.36"
-        }
+        "keys": "-"
     },
     "41": {
         "id": 42,
@@ -1442,21 +1080,6 @@
         "type_candidate": {
             "sigma/fer_web/web_cyberpanel_login.yml": {
                 "type": "Login Cyberpanel Attempts",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_frameworks.yml": {
-                "type": "Exploit Framework User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_malware.yml": {
-                "type": "Malware User Agent",
-                "source": "sigma",
-                "level": "high"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp.yml": {
-                "type": "Suspicious User Agent",
                 "source": "sigma",
                 "level": "high"
             }
@@ -1540,22 +1163,19 @@
                 "type": "Session Opened",
                 "source": "atlas",
                 "level": "informational"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
-        "type": "Potential Base64 Encoded User-Agent",
-        "description": "Detects User Agent strings that end with an equal sign, which can be a sign of base64 encoding.",
-        "category": "proxy",
+        "type": "Session Opened",
+        "description": "Session opened for user 'phopkins' by 'system' via systemd",
+        "category": "Session Management",
         "plugin": "LOG-Log File-text/syslog_traditional",
         "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
         "keys": {
             "Target_User": "phopkins",
-            "Source_IP": "",
-            "Service": "systemd"
+            "Executor_User": "system",
+            "Service_Name": "systemd",
+            "Executor_UID": "0",
+            "Session_Type": "Other Session"
         }
     },
     "45": {
@@ -1620,22 +1240,19 @@
                 "type": "Session Opened",
                 "source": "atlas",
                 "level": "informational"
-            },
-            "sigma/web/proxy_generic/proxy_ua_susp_base64.yml": {
-                "type": "Potential Base64 Encoded User-Agent",
-                "source": "sigma",
-                "level": "medium"
             }
         },
-        "type": "Potential Base64 Encoded User-Agent",
-        "description": "Detects User Agent strings that end with an equal sign, which can be a sign of base64 encoding.",
-        "category": "proxy",
+        "type": "Session Opened",
+        "description": "Session opened for user 'phopkins' by 'system' via systemd",
+        "category": "Session Management",
         "plugin": "LOG-Log File-text/syslog_traditional",
         "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
         "keys": {
             "Target_User": "phopkins",
-            "Source_IP": "",
-            "Service": "systemd"
+            "Executor_User": "system",
+            "Service_Name": "systemd",
+            "Executor_UID": "0",
+            "Session_Type": "Other Session"
         }
     },
     "50": {
@@ -1643,12 +1260,22 @@
         "date_time_min": "2025-04-29T06:05:38.000000+00:00",
         "date_time_max": "2025-04-29T06:05:38.000000+00:00",
         "evidence_message": "[CRON pid: 9852] pam_unix(cron:session): session closed for user root",
-        "type_candidate": "-",
-        "type": "unrecognized",
-        "description": "-",
-        "category": "-",
+        "type_candidate": {
+            "atlas/rules/linux/debian/linux/custom_susp/lnx_cron_session.yml": {
+                "type": "Cron Job Session",
+                "source": "atlas",
+                "level": "informational"
+            }
+        },
+        "type": "Cron Job Session",
+        "description": "Cron session closed for user 'root' (cron pid 9852)",
+        "category": "Session Management",
         "plugin": "LOG-Log File-text/syslog_traditional",
         "files": "OS:D:\\0experiment\\1-1-plaso-sec\\data\\evidences\\var\\log\\auth.log",
-        "keys": "-"
+        "keys": {
+            "Target_User": "root",
+            "Session_Action": "closed",
+            "Cron_PID": "9852"
+        }
     }
 }

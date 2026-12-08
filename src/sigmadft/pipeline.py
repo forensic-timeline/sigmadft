@@ -42,7 +42,10 @@ RULE_SOURCES = list(ADAPTERS) + ["all"]
 # Output fields, in the order of the JSON / CSV output
 FIELDS = ["id", "date_time_min", "date_time_max", "evidence_message", "type_candidate",
           "type", "description", "category", "plugin", "files", "keys"]
-GROUPED_FIELDS = FIELDS + ["count", "ids"]
+# Grouped output: the member ids are not listed (a high-level event may hold hundreds
+# of thousands of lines), only the first and last; the members are the output rows of
+# the same type from the first to the last (HighLevelEvent.ids keeps them in memory)
+GROUPED_FIELDS = FIELDS + ["count", "first_event_id", "last_event_id"]
 # Fields filled by the analysis; "-" before any analysis was run
 ANALYSIS_FIELDS = ["type_candidate", "type", "description", "category", "keys"]
 NOT_ANALYZED = "-"
@@ -247,7 +250,8 @@ def timeline_rows(timeline: HighLevelTimeline, grouped: bool = False) -> Dict[st
         }
         if grouped:
             row["count"] = event.count
-            row["ids"] = event.ids
+            row["first_event_id"] = event.ids[0] if event.ids else None
+            row["last_event_id"] = event.ids[-1] if event.ids else None
         rows[str(index)] = row
     return rows
 
@@ -317,18 +321,17 @@ def write_rows_json(rows: Dict[str, Dict], target) -> None:
 
 
 def write_rows_csv(rows: Dict[str, Dict], target, grouped: bool = False) -> None:
-    """One CSV row per record; dict/list fields (type_candidate, keys, ids)
-    are stored as JSON strings, plain strings such as "-" as they are."""
+    """One CSV row per record; dict fields (type_candidate, keys) are stored as
+    JSON strings, plain strings such as "-" as they are."""
     fieldnames = GROUPED_FIELDS if grouped else FIELDS
     with _output(target, newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
         for record in rows.values():
             row = dict(record)
-            for field in ("type_candidate", "keys", "ids"):
+            for field in ("type_candidate", "keys"):
                 if field in fieldnames and not isinstance(row.get(field), str):
-                    empty = [] if field == "ids" else {}
-                    row[field] = json.dumps(row.get(field) or empty, ensure_ascii=False)
+                    row[field] = json.dumps(row.get(field) or {}, ensure_ascii=False)
             writer.writerow(row)
 
 

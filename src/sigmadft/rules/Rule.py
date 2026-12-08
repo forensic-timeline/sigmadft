@@ -36,6 +36,11 @@ class DetectionDefinition:
     # Optional event filter (set by SigmaAdapter from logsource): only the
     # low-level events for which event_filter(event) is True are matched.
     event_filter: Optional[Callable[[Any], bool]] = field(default=None, repr=False, compare=False)
+    # Optional prefilter (set by SigmaAdapter, speed only): clauses (sets of
+    # lowercase literals); the lowered match text of an ASCII line must contain one
+    # literal of every clause for the matcher to be able to return True, other lines
+    # are skipped. None = no prefilter.
+    prefilter: Optional[tuple] = field(default=None, repr=False, compare=False)
 
     # Keyword groups (keywords_group_1, ...) combined by `condition`; empty for
     # rules with a single `keywords` entry

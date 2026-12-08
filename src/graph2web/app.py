@@ -429,17 +429,32 @@ def job_status(job_id: str) -> Dict[str, Any]:
     return _case_call(get_job, job_id).to_dict()
 
 
-@app.get("/api/timeline")
-def timeline(db: str = Query(...)) -> Dict[str, Any]:
-    """Every log line (and high-level event) of the case as SigmaDFT output rows."""
-    return _case_call(cases.timeline, db)
+class TimelineRequest(BaseModel):
+    db: str
+    events: List[int] = []   # event_id (line number) of the rows wanted
+    hles: List[int] = []     # hle_id of the high-level event rows wanted
+
+
+# One request asks for the rows of at most this many events + high-level events
+MAX_TIMELINE_IDS = 50000
+
+
+@app.post("/api/timeline")
+def timeline(req: TimelineRequest) -> Dict[str, Any]:
+    """SigmaDFT output rows of the given log lines and high-level events of the case
+    (the browser asks for the nodes of its graph, not every line of the case)."""
+    if len(req.events) + len(req.hles) > MAX_TIMELINE_IDS:
+        raise HTTPException(400, f"Ask for at most {MAX_TIMELINE_IDS} rows at once.")
+    return _case_call(cases.timeline, req.db, req.events, req.hles)
 
 
 @app.get("/api/export")
 def export(db: str = Query(...), format: str = Query("json"), rows: Optional[str] = Query(None)) -> Response:
     """Download the case in the SigmaDFT CLI output format: of its current stage, or
     rows=events (SigmaDFT output) / rows=hles (grouped output)."""
-    filename, text = _case_call(cases.export, db, format, rows)
+    filename, text, path = _case_call(cases.export, db, format, rows)
     media = "application/json" if format == "json" else "text/csv"
-    return Response(content=text, media_type=f"{media}; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if path is not None:   # a result file in results/: streamed from disk
+        return FileResponse(path, media_type=f"{media}; charset=utf-8", headers=headers)
+    return Response(content=text, media_type=f"{media}; charset=utf-8", headers=headers)

@@ -91,6 +91,16 @@ def main(argv=None) -> int:
     sigmadft_events = load_sigmadft(args.sigmadft) if args.sigmadft else None
     grouped_file = args.grouped or (grouped_path_for(args.sigmadft) if args.sigmadft else None)
     grouped_events = load_sigmadft(grouped_file) if grouped_file else None
+    members = None
+    if grouped_events is not None:
+        # the grouped output gives first/last event ids only: members from -s
+        from log2graph.writer import hle_member_ids
+        try:
+            members = hle_member_ids(grouped_events, sigmadft_events)
+        except ValueError as e:
+            print(f"Cannot import high-level events ({grouped_file}): {e}", file=sys.stderr)
+            return 1
+        print(f"High-level events: {len(grouped_events)} with {sum(map(len, members))} member events")
 
     if args.dry_run:
         print("Dry run: Neo4j not touched.")
@@ -118,7 +128,7 @@ def main(argv=None) -> int:
             writer.set_case(cases.detection_props(cases.rule_source_from_name(args.sigmadft),
                                                   detected, args.sigmadft))
         if grouped_events is not None:
-            print_stats(f"High-level events ({grouped_file}):", writer.import_hle(grouped_events))
+            print_stats(f"High-level events ({grouped_file}):", writer.import_hle(grouped_events, members))
             writer.set_case(cases.reconstruction_props(len(grouped_events), grouped_file))
     finally:
         writer.close()

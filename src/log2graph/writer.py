@@ -10,7 +10,7 @@ text only after validation against config / templates.
 import json
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Optional
 
 from neo4j import GraphDatabase
 
@@ -47,6 +47,41 @@ def _as_dict(value) -> Dict:
     """type_candidate / keys of an output row: a dict, or "-" for an
     unrecognized line (stored as an empty JSON object)."""
     return value if isinstance(value, dict) else {}
+
+
+def hle_member_ids(grouped_events: List[Dict], sigmadft_events: Optional[List[Dict]]) -> List[List[int]]:
+    """Member event ids of each grouped row (SigmaDFT _grouped output), in order.
+
+    The grouped output lists only first_event_id and last_event_id: the members
+    are the rows of the SigmaDFT output (per line, in output order) of the same
+    type from the first to the last (an event left out of the reconstruction by
+    its level has another type, so it is skipped). Older grouped files still
+    carry the whole list (ids), used as it is.
+    """
+    position: Dict[int, int] = {}
+    if sigmadft_events is not None:
+        position = {int(row["id"]): i for i, row in enumerate(sigmadft_events)}
+    members = []
+    for ev in grouped_events:
+        if ev.get("ids"):
+            members.append([int(i) for i in ev["ids"]])
+            continue
+        first, last = ev.get("first_event_id"), ev.get("last_event_id")
+        if first is None or last is None:
+            raise ValueError(f"High-level event {ev.get('id')} has no ids nor first_event_id/last_event_id.")
+        if sigmadft_events is None:
+            raise ValueError("The grouped output lists only first/last event ids: give the SigmaDFT "
+                             "output (per line) to find the member events.")
+        if int(first) not in position or int(last) not in position:
+            raise ValueError(f"High-level event {ev.get('id')}: event {first} or {last} is not in the SigmaDFT output.")
+        start, end = position[int(first)], position[int(last)]
+        ids = [int(row["id"]) for row in sigmadft_events[start:end + 1] if row.get("type") == ev.get("type")]
+        count = ev.get("count")
+        if count is not None and len(ids) != int(count):
+            raise ValueError(f"High-level event {ev.get('id')}: found {len(ids)} member events, expected {count} "
+                             "(is the grouped output from this SigmaDFT output?)")
+        members.append(ids)
+    return members
 
 
 class GraphWriter:
@@ -97,15 +132,24 @@ class GraphWriter:
         self._run("MERGE (c:Case) SET c += $props", props=props)
 
     def clear_hle(self) -> None:
-        """Remove the high-level events (event reconstruction)."""
-        self._run("MATCH (h:HighLevelEvent) DETACH DELETE h")
+        """Remove the high-level events (event reconstruction). In batches: one HLE
+        may hold hundreds of thousands of CONTAINS relationships, and deleting them
+        in one transaction exceeds Neo4j's transaction memory (MemoryPoolOutOfMemoryError,
+        sigmadft-kyoushi: 406k events in one HLE)."""
+        # outgoing only (CONTAINS, FOLLOWED_BY): each relationship is matched once
+        self._run("MATCH (:HighLevelEvent)-[r]->() "
+                  f"CALL (r) {{ DELETE r }} IN TRANSACTIONS OF {CONTAINS_BATCH_SIZE} ROWS")
+        self._run("MATCH (h:HighLevelEvent) "
+                  f"CALL (h) {{ DETACH DELETE h }} IN TRANSACTIONS OF {CONTAINS_BATCH_SIZE} ROWS")
 
     def clear_detection(self) -> None:
-        """Remove SigmaDFT results: :Detected labels, sigmadft_* properties, HLEs."""
+        """Remove SigmaDFT results: :Detected labels, sigmadft_* properties, HLEs
+        (in batches, as clear_hle)."""
         self.clear_hle()
         self._run("MATCH (e:Event) WHERE e:Detected OR e.sigmadft_type IS NOT NULL "
-                  "REMOVE e:Detected, e.sigmadft_type, e.sigmadft_category, "
-                  "e.sigmadft_description, e.sigmadft_type_candidate")
+                  "CALL (e) { REMOVE e:Detected, e.sigmadft_type, e.sigmadft_category, "
+                  "e.sigmadft_description, e.sigmadft_type_candidate } "
+                  f"IN TRANSACTIONS OF {CONTAINS_BATCH_SIZE} ROWS")
 
     def ensure_constraints(self) -> None:
         for label, key in NODE_KEYS.items():
@@ -186,10 +230,12 @@ class GraphWriter:
             rows)
         return sum(1 for r in rows if r["detected"])
 
-    def import_hle(self, grouped_events: List[Dict]) -> Dict[str, int]:
-        """High-level events from SigmaDFT grouped output (option a: as-is)."""
+    def import_hle(self, grouped_events: List[Dict], member_ids: List[List[int]]) -> Dict[str, int]:
+        """High-level events from SigmaDFT grouped output (option a: as-is).
+        member_ids: the member event ids of each one (hle_member_ids), written as
+        CONTAINS only; the node keeps first_event_id / last_event_id, not the list."""
         rows = []
-        for seq, ev in enumerate(grouped_events):
+        for seq, (ev, ids) in enumerate(zip(grouped_events, member_ids)):
             keys = _as_dict(ev.get("keys"))
             props = {
                 "hle_id": int(ev["id"]),
@@ -197,8 +243,9 @@ class GraphWriter:
                 "type": ev.get("type"),
                 "category": ev.get("category"),
                 "description": ev.get("description"),
-                "count": ev.get("count", 1),
-                "ids": [int(i) for i in ev.get("ids") or [ev["id"]]],
+                "count": ev.get("count", len(ids)),
+                "first_event_id": ids[0] if ids else None,
+                "last_event_id": ids[-1] if ids else None,
                 "date_time_min": ev.get("date_time_min"),
                 "date_time_max": ev.get("date_time_max"),
                 "evidence_message": ev.get("evidence_message"),
@@ -213,6 +260,7 @@ class GraphWriter:
                     props[f"key_{name}"] = value
             rows.append({
                 "props": props,
+                "ids": ids,
                 "ts_min": _iso_or_none(props["date_time_min"]),
                 "ts_max": _iso_or_none(props["date_time_max"]),
             })
@@ -221,12 +269,12 @@ class GraphWriter:
             "UNWIND $rows AS row CREATE (h:HighLevelEvent) SET h = row.props, "
             "h.timestamp_min = CASE WHEN row.ts_min IS NULL THEN null ELSE datetime(row.ts_min) END, "
             "h.timestamp_max = CASE WHEN row.ts_max IS NULL THEN null ELSE datetime(row.ts_max) END",
-            rows)
+            [{k: v for k, v in row.items() if k != "ids"} for row in rows])
         # One (HLE, event) pair per row, so a batch has a fixed size even when
         # one HLE holds hundreds of thousands of events (a batch of whole HLEs
         # can exceed Neo4j's transaction memory, e.g. ait-v2-wheeler)
         contains_pairs = [{"h": row["props"]["hle_id"], "e": event_id}
-                          for row in rows for event_id in row["props"]["ids"]]
+                          for row in rows for event_id in row["ids"]]
         for batch in _batches(contains_pairs, CONTAINS_BATCH_SIZE):
             self._run(
                 "UNWIND $rows AS r MATCH (h:HighLevelEvent {hle_id: r.h}) "
@@ -251,7 +299,8 @@ class GraphWriter:
         member event: IPAddress via REQUEST / CONNECT, User via PERFORMED
         (targets such as RUN_AS or RELATED_TO users are not actors).
         Properties: actor_ips, actor_users (sorted lists), actor_count, and
-        actor_details (JSON string: per actor event_ids, first_seen, last_seen).
+        actor_details (JSON string: per actor event_count, first_seen, last_seen;
+        the events themselves are reached through CONTAINS).
         Returns the number of HLEs with more than one actor.
         """
         actors: Dict[int, Dict[tuple, Dict]] = defaultdict(dict)
@@ -277,7 +326,6 @@ class GraphWriter:
                 datetimes = sorted(d for d in entry["datetimes"] if d)
                 details.append({
                     "kind": kind, "value": value,
-                    "event_ids": sorted(entry["event_ids"]),
                     "event_count": len(entry["event_ids"]),
                     "first_seen": datetimes[0] if datetimes else None,
                     "last_seen": datetimes[-1] if datetimes else None,

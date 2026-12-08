@@ -507,6 +507,7 @@ details.all pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); fo
 .neighbors .node-link:hover { background: var(--raised); }
 .node-link .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more { color: var(--ink-faint); padding: 3px 4px; }
+.member-list { list-style: none; margin: 4px 0 0; padding: 0; max-height: 320px; overflow: auto; }
 
 /* query drawer */
 #cypher-panel { background: var(--panel); border-top: 1px solid var(--line); padding: 6px 12px; }

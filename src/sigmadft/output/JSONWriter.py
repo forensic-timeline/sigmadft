@@ -5,7 +5,7 @@ from sigmadft.timelines.HighLevelTimeline import HighLevelTimeline
 
 class JSONWriter:
     def __init__(self, timeline: HighLevelTimeline, json_path: str, grouped: bool = False):
-        """Initializes the JSONWriter class (grouped: also write ids and count)"""
+        """Initializes the JSONWriter class (grouped: also write count, first_event_id, last_event_id)"""
         self.timeline = timeline
         self.json_path = json_path
         self.grouped = grouped
