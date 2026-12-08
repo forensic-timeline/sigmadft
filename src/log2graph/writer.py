@@ -29,6 +29,11 @@ def _batches(rows: List[Any], size: int = BATCH_SIZE) -> Iterable[List[Any]]:
         yield rows[i:i + size]
 
 
+def _cypher_name(name: str) -> str:
+    """A property name quoted for Cypher text (backticks doubled inside)."""
+    return "`" + str(name).replace("`", "``") + "`"
+
+
 def _iso_or_none(value: str):
     """Plaso datetime string if parseable (Cypher datetime()), else None."""
     try:
@@ -104,9 +109,11 @@ class GraphWriter:
         with self.driver.session(database=self.database) as session:
             return session.run(query, **params).consume()
 
-    def _rows(self, query: str, rows: List[Any], **params) -> None:
-        for batch in _batches(rows):
-            self._run(query, rows=batch, **params)
+    def _rows(self, query: str, rows: List[Any], size: int = BATCH_SIZE, **params) -> None:
+        """Run query once per batch of rows (one transaction each), in one session."""
+        with self.driver.session(database=self.database) as session:
+            for batch in _batches(rows, size):
+                session.run(query, rows=batch, **params).consume()
 
     # ------------------------------------------------------------------
     # Database state
@@ -161,17 +168,29 @@ class GraphWriter:
     # Low-level events and entities
     # ------------------------------------------------------------------
     def write_records(self, records: List[GraphRecord]) -> Dict[str, int]:
+        """Write events, entities and their relationships into an EMPTY database
+        (callers reset it or create it first). Nodes and relationships are made
+        unique here, so CREATE gives the same graph as MERGE without Neo4j
+        checking for an existing one (costly on dense nodes, e.g. one LogFile with
+        440k FROM_FILE relationships)."""
         stats: Dict[str, int] = defaultdict(int)
 
-        # Event nodes, grouped by label combination
-        by_labels: Dict[tuple, List[Dict]] = defaultdict(list)
+        # Event nodes, grouped by label combination. Each row is sent as a LIST of
+        # values in a fixed property order, not as a map: Neo4j handles map
+        # parameters much more slowly (wheeler: ±35% less time). A property that a
+        # row lacks is null, and SET of null stores nothing, as `SET e = map` did.
+        by_labels: Dict[tuple, List] = defaultdict(list)
         for rec in records:
-            by_labels[tuple(rec.labels)].append(
-                {"props": rec.props, "ts": _iso_or_none(rec.props.get("datetime"))})
-        for labels, rows in by_labels.items():
+            by_labels[tuple(rec.labels)].append(rec)
+        for labels, recs in by_labels.items():
+            names = sorted({name for rec in recs for name in rec.props})
+            sets = ", ".join(f"e.{_cypher_name(name)} = row[{i}]" for i, name in enumerate(names))
+            ts = len(names)
+            rows = [[rec.props.get(name) for name in names] + [_iso_or_none(rec.props.get("datetime"))]
+                    for rec in recs]
             self._rows(
-                f"UNWIND $rows AS row CREATE (e:{':'.join(labels)}) SET e = row.props, "
-                "e.timestamp = CASE WHEN row.ts IS NULL THEN null ELSE datetime(row.ts) END",
+                f"UNWIND $rows AS row CREATE (e:{':'.join(labels)}) SET {sets}, "
+                f"e.timestamp = CASE WHEN row[{ts}] IS NULL THEN null ELSE datetime(row[{ts}]) END",
                 rows)
             stats[":".join(labels)] += len(rows)
 
@@ -184,26 +203,28 @@ class GraphWriter:
                         entities[label].add(value)
         for label, values in entities.items():
             key = ENTITY_KEYS[label]
-            self._rows(f"UNWIND $rows AS v MERGE (:{label} {{{key}: v}})", sorted(values, key=str))
+            # values are unique (a set) and the database is empty: CREATE
+            self._rows(f"UNWIND $rows AS v CREATE (:{label} {{{key}: v}})", sorted(values, key=str))
             stats[label] = len(values)
 
-        # Relations, grouped by (start label, type, end label)
-        by_rel: Dict[tuple, List[Dict]] = defaultdict(list)
+        # Relations, grouped by (start label, type, end label). A repeated relation
+        # is written once (as MERGE did), so CREATE never makes a duplicate.
+        by_rel: Dict[tuple, Dict[tuple, None]] = defaultdict(dict)
         for rec in records:
             for (sl, sv), rel_type, (el, ev) in rec.relations:
-                by_rel[(sl, rel_type, el)].append({"s": sv, "e": ev})
-        for (sl, rel_type, el), rows in by_rel.items():
+                by_rel[(sl, rel_type, el)][(sv, ev)] = None
+        for (sl, rel_type, el), pairs in by_rel.items():
             self._rows(
                 f"UNWIND $rows AS r MATCH (a:{sl} {{{NODE_KEYS[sl]}: r.s}}) "
-                f"MATCH (b:{el} {{{NODE_KEYS[el]}: r.e}}) MERGE (a)-[:{rel_type}]->(b)",
-                rows)
-            stats[f"[:{rel_type}]"] += len(rows)
+                f"MATCH (b:{el} {{{NODE_KEYS[el]}: r.e}}) CREATE (a)-[:{rel_type}]->(b)",
+                [{"s": sv, "e": ev} for sv, ev in pairs])
+            stats[f"[:{rel_type}]"] += len(pairs)
 
         # Temporal order of all events
         ordered = sorted(records, key=lambda r: (r.props.get("datetime") or "", r.event_id))
         pairs = [{"s": a.event_id, "e": b.event_id} for a, b in zip(ordered, ordered[1:])]
         self._rows("UNWIND $rows AS r MATCH (a:Event {event_id: r.s}) "
-                   "MATCH (b:Event {event_id: r.e}) MERGE (a)-[:NEXT]->(b)", pairs)
+                   "MATCH (b:Event {event_id: r.e}) CREATE (a)-[:NEXT]->(b)", pairs)
         stats["[:NEXT]"] = len(pairs)
         return dict(stats)
 
@@ -273,17 +294,18 @@ class GraphWriter:
         # One (HLE, event) pair per row, so a batch has a fixed size even when
         # one HLE holds hundreds of thousands of events (a batch of whole HLEs
         # can exceed Neo4j's transaction memory, e.g. ait-v2-wheeler)
+        # The HLE nodes were just created, so their relationships are new: CREATE
+        # (a member id listed twice is written once, as MERGE did)
         contains_pairs = [{"h": row["props"]["hle_id"], "e": event_id}
-                          for row in rows for event_id in row["ids"]]
-        for batch in _batches(contains_pairs, CONTAINS_BATCH_SIZE):
-            self._run(
-                "UNWIND $rows AS r MATCH (h:HighLevelEvent {hle_id: r.h}) "
-                "MATCH (e:Event {event_id: r.e}) MERGE (h)-[:CONTAINS]->(e)",
-                rows=batch)
+                          for row in rows for event_id in dict.fromkeys(row["ids"])]
+        self._rows(
+            "UNWIND $rows AS r MATCH (h:HighLevelEvent {hle_id: r.h}) "
+            "MATCH (e:Event {event_id: r.e}) CREATE (h)-[:CONTAINS]->(e)",
+            contains_pairs, CONTAINS_BATCH_SIZE)
         pairs = [{"s": a["props"]["hle_id"], "e": b["props"]["hle_id"]} for a, b in zip(rows, rows[1:])]
         self._rows(
             "UNWIND $rows AS r MATCH (a:HighLevelEvent {hle_id: r.s}) "
-            "MATCH (b:HighLevelEvent {hle_id: r.e}) MERGE (a)-[:FOLLOWED_BY]->(b)",
+            "MATCH (b:HighLevelEvent {hle_id: r.e}) CREATE (a)-[:FOLLOWED_BY]->(b)",
             pairs)
         multi_actor = self.set_actors()
 

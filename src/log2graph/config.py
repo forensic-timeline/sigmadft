@@ -34,7 +34,9 @@ ENTITY_KEYS = {
 # Event sub-labels allowed in templates (every event also gets :Event)
 EVENT_LABELS = {"HTTPRequest", "AuthEvent", "SystemEvent"}
 
-BATCH_SIZE = 1000
+# Rows per write transaction (UNWIND). 10,000 is well inside Neo4j's
+# transaction memory for log2graph rows and needs 10x fewer transactions.
+BATCH_SIZE = 10000
 
 
 def check_database_name(name: str) -> None:
