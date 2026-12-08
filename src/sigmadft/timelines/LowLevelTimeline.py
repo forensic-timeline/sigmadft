@@ -16,6 +16,15 @@ _MATCH_TEXT = "_match_text"
 # Its lowercase form for the rule prefilter (None for non-ASCII text)
 _MATCH_LOWER = "_match_lower"
 
+def passes_prefilter(prefilter, lowered) -> bool:
+    """False when the rule cannot match the line: its lowered ASCII match text
+    misses every literal of one clause of the prefilter (sigma.required_literals).
+    Lines with non-ASCII text (lowered None) always pass."""
+    if lowered is None:
+        return True
+    return all(any(lit in lowered for lit in clause) for clause in prefilter)
+
+
 class EventText(str):
     """The per-row match text, carrying its LowLevelEvent so that an adapter
     matcher can use structured fields of the line (e.g. Sigma web fields)."""
@@ -112,11 +121,8 @@ class LowLevelTimeline:
 
             # Prefilter (speed only): the rule cannot match an ASCII line that
             # misses every literal of one of its clauses (sigma.required_literals)
-            if prefilter is not None:
-                lowered = event.__dict__[_MATCH_LOWER]
-                if lowered is not None and not all(
-                        any(lit in lowered for lit in clause) for clause in prefilter):
-                    continue
+            if prefilter is not None and not passes_prefilter(prefilter, event.__dict__[_MATCH_LOWER]):
+                continue
 
             # Adapter-compiled matcher (e.g. Sigma rules) replaces keyword matching
             if matcher is not None:
