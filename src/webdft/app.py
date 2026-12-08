@@ -3,7 +3,7 @@
 """webdft backend (stage 1: read only).
 
 Every Neo4j session is opened with READ access, and only databases named
-'sigmadft-*' are reachable (log2graph.config.check_database_name). The case
+'sigmadft-*' are reachable (timeline2graphdft.config.check_database_name). The case
 pipeline (upload, detection, reconstruction, delete) stays in graph2web for
 now: its jobs live in that server's memory, so webdft must not write.
 
@@ -25,7 +25,7 @@ from neo4j import READ_ACCESS, GraphDatabase
 from neo4j.exceptions import AuthError, DriverError, Neo4jError, ServiceUnavailable
 from pydantic import BaseModel
 
-from log2graph import config
+from timeline2graphdft import config
 import base64
 
 from webdft import search, structure
@@ -36,7 +36,7 @@ RESULTS_DIR = PROJECT_ROOT / "results"
 MAX_NODES_PER_REQUEST = 5000
 
 _driver = None
-# Neo4j connection: starts from log2graph.config (env vars), can be changed from
+# Neo4j connection: starts from timeline2graphdft.config (env vars), can be changed from
 # Settings > Database; a change lasts until the server restarts (never written).
 _conn = {"uri": config.NEO4J_URI, "user": config.NEO4J_USER, "password": config.NEO4J_PASSWORD}
 
