@@ -48,7 +48,7 @@ const state = {
   labelTrack: null,            // label candidates (node indexes, highest degree first)
   labelAsked: new Set(),       // nodes whose texts were requested for a label
   rotation: 0, rotationTarget: 0,   // degrees the positions are turned / slider value
-  tl: { order: null, page: 0, token: 0, rows: new Map() },   // timeline: shown events in order, page, event_id -> output row
+  tl: { order: null, page: 0, token: 0, rows: new Map(), rowsH: new Map(), tab: "events", hClosed: false },   // timeline: shown events in order, page, event_id -> output row
   labelFrame: 0, labelDrawn: 0, labelTrackSet: new Set(), labelHubs: new Set(),
   labelSampled: new Map(), labelSampleStale: true,
   visible: null,               // Uint8Array (1 = shown) or null = every node shown
@@ -164,7 +164,9 @@ async function fetchStructure(db) {
 function buildLinks() {
   const s = state.s, vis = state.visible;
   const keep = new Uint8Array(s.meta.rel_types.length);
-  s.meta.rel_types.forEach((t, i) => { keep[i] = state.shownTypes.has(t) ? 1 : 0; });
+  s.meta.rel_types.forEach((t, i) => {
+    keep[i] = state.shownTypes.has(t) || (state.view === "hles" && t === "FOLLOWED_BY") ? 1 : 0;
+  });
   const shown = (i) => keep[s.type[i]] && (!vis || (vis[s.src[i]] && vis[s.dst[i]]));
   const deg = new Uint32Array(s.n);
   for (let i = 0; i < s.m; i++) if (shown(i)) { deg[s.src[i]]++; deg[s.dst[i]]++; }
@@ -279,6 +281,18 @@ function bindCasePicker() {
 
 // ---------------------------------------------------------------- open a case
 
+function setColorMode(mode) {
+  state.colorMode = mode;
+  renderChips();
+  renderColorLegend();
+  document.querySelectorAll("[data-color]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.color === mode)));
+  $("btn-anomaly-color").setAttribute("aria-pressed", String(mode === "anomaly"));
+  if (!state.graph) return;
+  state.graph.setPointColors(pointColors());
+  state.graph.render();
+  renderLegend();
+}
+
 async function openCase(db) {
   if (!document.createElement("canvas").getContext("webgl2")) {
     setStatus("WebGL2 is not available (blocked after a GPU reset? restart the browser).", true);
@@ -294,7 +308,8 @@ async function openCase(db) {
   state.labelTrack = null;
   state.labelAsked = new Set();
   state.rotation = state.rotationTarget = 0;
-  state.tl = { order: null, page: 0, token: (state.tl ? state.tl.token : 0) + 1, rows: new Map() };
+  state.tl = { order: null, page: 0, token: (state.tl ? state.tl.token : 0) + 1, rows: new Map(), rowsH: new Map(),
+               tab: "events", hClosed: false };
   renderRotation();
   $("labels").replaceChildren();
   state.contextLost = false;
@@ -303,12 +318,18 @@ async function openCase(db) {
   state.visible = state.range = state.times = state.histView = state.hist = null;
   state.keywords = [];
   state.kwMatch = state.kwKeep = state.lkind = null;
+  state.view = null;
+  $("view-banner").hidden = true;
   state.kwToken++;
   $("search").value = "";
   $("search").disabled = true;
   renderTimeSection("Loading the case…");
   renderChips();
   if (!LOCKED_CASE) localStorage.setItem("webdft.db", db);
+  if (analysis.info && analysis.dbInfo !== db) analysis.info = null;
+  analysis.dbInfo = db;
+  renderAnalysis();
+  loadCaseInfo();
   $("btn-case").textContent = db;
   $("btn-case").classList.remove("empty");
   $("btn-layout").disabled = true;
@@ -340,6 +361,7 @@ async function openCase(db) {
   await new Promise((r2) => setTimeout(r2, 0));
   const drawn = draw();
   hideLoader();
+  renderAnalysis();
   setStatus(`${db}: ${(buf.byteLength / 1e6).toFixed(1)} MB in ${secs(tDown)}, ` +
             `drawn in ${secs(performance.now() - t0 - tDown)}` +
             (large ? ". Large case: sequence relationships are off and relationships are not drawn (Display)." : "."));
@@ -573,8 +595,13 @@ function applyFiltersNow() {
   const s = state.s, g = state.graph;
   if (!s || !g) return;
   const prev = state.visible;
-  const anyNode = !!state.range || !!state.kwMatch || state.labelHidden.some(Boolean);
+  const chain = state.view === "hles";
+  const anyNode = chain || !!state.range || !!state.kwMatch || state.labelHidden.some(Boolean);
   const vis = anyNode ? GraphFilters.visible(filterGraph(), state.labelHidden, state.range, state.kwMatch) : null;
+  if (chain) {             // high-level event chain: only HighLevelEvent nodes
+    const kind = state.times.kind;
+    for (let i = 0; i < s.n; i++) if (kind[i] !== GraphFilters.KIND_HLE) vis[i] = 0;
+  }
   let changed = !prev !== !vis;
   if (!changed && vis) for (let i = 0; i < s.n; i++) if (prev[i] !== vis[i]) { changed = true; break; }
   const wasRunning = state.simRunning;
@@ -601,6 +628,7 @@ function applyFiltersNow() {
   renderChips();
   renderTimeSection();
   if (changed) timelineChanged();
+  renderViewBanner();
 }
 
 // Active filter bar under the top bar (as graph2web): one chip per filter,
@@ -961,6 +989,280 @@ function bindRotation() {
   });
 }
 
+// ---------------------------------------------------------------- analysis
+// Floating "Analysis" button (as graph2web): case facts + steps. Stage 1:
+// anomaly detection (SigmaDFT, graph2web's case pipeline as a job on the
+// server). When it ends the case is opened again (new structure: :Detected,
+// anomaly flags) and colored by anomaly.
+
+const analysis = { info: null, job: null, busy: false, token: 0, levels: null, levelsKey: null, checked: null };
+// Event levels (pipeline.HLE_LEVELS) for the reconstruction; anomaly = low and up + no level
+const HLE_LEVELS = [["critical", "Critical"], ["high", "High"], ["medium", "Medium"], ["low", "Low"],
+                    ["informational", "Informational"], ["none", "No level"], ["unrecognized", "Unrecognized"]];
+const ANOMALY_LEVELS = new Set(["critical", "high", "medium", "low", "none"]);
+
+function analysisOpen() { return $("btn-analysis").getAttribute("aria-expanded") === "true"; }
+
+function toggleAnalysis(open = !analysisOpen()) {
+  $("btn-analysis").setAttribute("aria-expanded", String(open));
+  $("analysis-panel").hidden = !open;
+  if (open) loadCaseInfo();
+}
+
+const shortTime = (v) => (v ? String(v).replace("T", " ").replace(/\.\d+/, "").replace(/(\+00:00|Z)$/, " UTC") : "-");
+
+async function loadCaseInfo() {
+  const db = state.db, token = ++analysis.token;
+  if (!db) return;
+  try {
+    const res = await fetch(`api/case?db=${encodeURIComponent(db)}`);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    if (token !== analysis.token || state.db !== db) return;
+    analysis.info = body.case;
+    analysis.job = body.job;
+    renderAnalysis();
+    loadLevels();
+    if (body.job && body.job.status === "running" && !analysis.busy) runJob(db, body.job);   // resumed after a reload
+  } catch (e) {
+    if (token === analysis.token) { analysis.info = null; renderAnalysis(`Could not read the case: ${e.message}`); }
+  }
+}
+
+function renderAnalysis(error = "") {
+  $("analysis-float").hidden = !state.db;
+  if (!state.db) return;
+  const info = analysis.info, stage = info ? info.stage : null;
+  $("analysis-stage").textContent = !info ? "" : stage === "imported" ? "graph only" : stage || "";
+  const facts = [];
+  if (info) {
+    const file = String(info.source_csv || "").split(/[\\/]/).pop();
+    facts.push(["File", file || "-"], ["Rows", info.rows != null ? fmt(info.rows) : "-"],
+               ["Decode", info.decode ? "yes" : "no"], ["Imported", shortTime(info.imported_at)]);
+  }
+  if (state.s) facts.push(["Nodes", fmt(state.s.n)], ["Relationships", fmt(state.s.m)]);
+  $("case-facts").innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  const detected = stage === "detected" || stage === "reconstructed";
+  $("step-detect").classList.toggle("done", detected && !analysis.busy);
+  const busy = analysis.busy || !!(analysis.job && analysis.job.status === "running");
+  $("btn-detect").textContent = analysis.busy ? "Running…" : detected ? "Run again" : "Run";
+  $("btn-detect").disabled = busy || !info;
+  $("detect-source").disabled = busy || !info;
+  $("btn-anomaly-color").disabled = busy || !detected || !state.graph;
+  $("btn-anomaly-color").setAttribute("aria-pressed", String(state.colorMode === "anomaly"));
+  if (detected && info.rule_source && !busy) $("detect-source").value = info.rule_source;
+  let status;
+  if (error) status = error;
+  else if (!info) status = "Reading the case…";
+  else if (busy) status = `Running: ${(analysis.job && analysis.job.text) || "starting…"}`;
+  else if (detected) {
+    status = `${fmt(info.detected_events || 0)} events detected with ${info.rule_source} rules, ${shortTime(info.detected_at)}.`;
+    if (stage === "reconstructed") status += " Running it again also removes the high-level events.";
+  } else status = "Match every log line against the SigmaDFT rules. Lines no rule matches become \u201cunrecognized\u201d.";
+  $("detect-status").textContent = status;
+  renderReconstruct(detected, busy);
+}
+
+// Event counts per level of the whole case (once per case + detection)
+async function loadLevels() {
+  const info = analysis.info, db = state.db;
+  if (!info || !(info.stage === "detected" || info.stage === "reconstructed")) return;
+  const key = `${db}|${info.detected_at}`;
+  if (analysis.levelsKey === key) return;
+  analysis.levelsKey = key;
+  analysis.levels = null;
+  try {
+    const res = await fetch(`api/levels?db=${encodeURIComponent(db)}`);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    if (analysis.levelsKey === key) { analysis.levels = body.counts; renderAnalysis(); }
+  } catch (e) {
+    if (analysis.levelsKey === key) analysis.levelsKey = null;
+  }
+}
+
+function renderReconstruct(detected, busy) {
+  const info = analysis.info, stage = info && info.stage;
+  const done = stage === "reconstructed";
+  $("step-reconstruct").classList.toggle("done", done && !analysis.busy);
+  // ticks = levels of the last reconstruction, set again only when a new one is
+  // known (a build keeps the user's ticks until its :Case arrives)
+  const tickKey = `${state.db}|${info ? info.reconstructed_at || "" : "?"}`;
+  if (info && (!analysis.checked || analysis.checkedKey !== tickKey)) {
+    analysis.checked = new Set(Array.isArray(info.hle_levels) ? info.hle_levels : HLE_LEVELS.map(([k]) => k));
+    analysis.checkedKey = tickKey;
+  }
+  if (!analysis.checked) analysis.checked = new Set(HLE_LEVELS.map(([k]) => k));
+  $("btn-hle-show").disabled = busy || !done;
+  $("btn-hle-show").setAttribute("aria-pressed", String(state.view === "hles"));
+  const counts = analysis.levels;
+  $("hle-level-list").innerHTML = HLE_LEVELS.map(([k, name]) => {
+    const n = counts ? counts[k] || 0 : null;
+    return `<label class="${n === 0 ? "zero" : ""}"><input type="checkbox" data-level="${k}"${analysis.checked.has(k) ? " checked" : ""}` +
+      `${!detected || busy ? " disabled" : ""}> ${esc(name)}<span class="n">${n == null ? "" : fmt(n)}</span></label>`;
+  }).join("");
+  $("lv-all").disabled = $("lv-anomalies").disabled = !detected || busy;
+  $("hle-levels").hidden = !detected;
+  const none = analysis.checked.size === 0;
+  $("btn-reconstruct").disabled = !detected || busy || none;
+  $("btn-reconstruct").textContent = analysis.busy && analysis.job && analysis.job.kind === "reconstruct" ? "Building…"
+    : done ? "Build again" : "Build high-level events";
+  let status;
+  if (!info) status = "";
+  else if (!detected) status = "Run anomaly detection first.";
+  else if (busy && analysis.job && analysis.job.kind === "reconstruct") status = `Running: ${analysis.job.text || "starting…"}`;
+  else if (done) {
+    const levels = info.hle_levels;
+    const excluded = Array.isArray(levels) ? HLE_LEVELS.filter(([k]) => !levels.includes(k)).map(([, n]) => n) : [];
+    status = `${fmt(info.hle_count || 0)} high-level events` +
+      (info.hle_events != null ? ` from ${fmt(info.hle_events)} events` : "") +
+      (excluded.length ? ` (excluded: ${excluded.join(", ").toLowerCase()})` : "") + `, ${shortTime(info.reconstructed_at)}.`;
+  } else status = "Group adjacent events of the same type into high-level events. Events of an unticked level are left out before grouping.";
+  if (none && detected) status = "Tick at least one level.";
+  $("reconstruct-status").textContent = status;
+}
+
+// ---- views: a part of the graph shown on its own (banner + Back to full graph).
+// "hles" = high-level event chain (as graph2web): only the HLE nodes and their
+// FOLLOWED_BY, laid out again; the other filters (time, keyword) still apply.
+async function setView(view) {
+  if (!state.s || !state.times || state.view === view) return;
+  state.view = view;
+  await applyFilters();
+  renderViewBanner();
+  $("btn-hle-show").setAttribute("aria-pressed", String(view === "hles"));
+  state.userMoved = false;          // auto-fit follows the new layout
+  const g = state.graph;
+  if (g) { g.start(1); fitShown(400); }
+}
+
+function renderViewBanner() {
+  const on = state.view === "hles";
+  $("view-banner").hidden = !on;
+  if (!on) return;
+  const vis = state.visible, s = state.s;
+  let n = 0;
+  for (let i = 0; i < s.n; i++) if ((!vis || vis[i]) && state.times.kind[i] === GraphFilters.KIND_HLE) n++;
+  const links = state.linkCount ? state.linkCount.wanted : 0;
+  $("view-banner-text").textContent = `High-level event chain: ${fmt(n)} high-level events, ${fmt(links)} FOLLOWED_BY`;
+}
+
+async function showHleChain() {
+  showTimelineTab("hles");
+  await setView("hles");
+  setStatus("High-level event chain: only the high-level events are shown. Back to full graph to see everything.");
+}
+
+async function runReconstruct() {
+  const db = state.db;
+  $("reconstruct-msg").textContent = "";
+  $("reconstruct-msg").className = "db-result";
+  const levels = HLE_LEVELS.map(([k]) => k).filter((k) => analysis.checked.has(k));
+  try {
+    const res = await fetch(`api/cases/${encodeURIComponent(db)}/reconstruct`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ levels: levels.length === HLE_LEVELS.length ? null : levels }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    await runJob(db, body.job);
+  } catch (e) {
+    $("reconstruct-msg").textContent = e.message;
+    $("reconstruct-msg").className = "db-result error";
+  }
+}
+
+async function runJob(db, job) {
+  analysis.busy = true;
+  analysis.job = job;
+  renderAnalysis();
+  try {
+    const t0 = performance.now();
+    for (;;) {
+      if (job.status === "done") break;
+      if (job.status === "error") throw new Error(job.error || "The job failed");
+      const n = job.steps.length;
+      showLoader(`${job.text} (${secs(performance.now() - t0)})`, n ? (job.step + (job.progress || 0)) / n : null);
+      if (analysisOpen()) renderAnalysis();
+      await new Promise((r) => setTimeout(r, 700));
+      const res = await fetch(`api/jobs/${job.id}`);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+      job = analysis.job = body;
+    }
+    hideLoader();
+    analysis.busy = false;
+    analysis.job = null;
+    if (state.db === db) {
+      await openCase(db);            // the structure changed (detected events, anomaly flags)
+      if (job.kind === "detect") setColorMode("anomaly");
+    }
+    setStatus(`${db}: ${(job.result && job.result.summary) || "done"}.`);
+  } catch (e) {
+    hideLoader();
+    analysis.busy = false;
+    const msg = $(job.kind === "reconstruct" ? "reconstruct-msg" : "detect-msg");
+    msg.textContent = e.message;
+    msg.className = "db-result error";
+    setStatus(`${db}: ${e.message}`, true);
+  }
+  analysis.job = null;
+  loadCaseInfo();
+}
+
+async function runDetect() {
+  const db = state.db;
+  $("detect-msg").textContent = "";
+  $("detect-msg").className = "db-result";
+  try {
+    const res = await fetch(`api/cases/${encodeURIComponent(db)}/detect`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rule_source: $("detect-source").value }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    await runJob(db, body.job);
+  } catch (e) {
+    $("detect-msg").textContent = e.message;
+    $("detect-msg").className = "db-result error";
+  }
+}
+
+function bindAnalysis() {
+  $("btn-analysis").addEventListener("click", () => toggleAnalysis());
+  for (const b of document.querySelectorAll("#analysis-panel .step-toggle")) b.addEventListener("click", () => {
+    const open = b.getAttribute("aria-expanded") !== "true";
+    b.setAttribute("aria-expanded", String(open));
+    $(b.getAttribute("aria-controls")).hidden = !open;
+  });
+  $("btn-detect").addEventListener("click", runDetect);
+  $("btn-reconstruct").addEventListener("click", runReconstruct);
+  $("btn-hle-show").addEventListener("click", () => {
+    if (state.view === "hles") { setView(null); renderAnalysis(); return; }   // pressed = back to the full graph
+    toggleAnalysis(false);
+    showHleChain();
+  });
+  $("btn-anomaly-color").addEventListener("click", () => {
+    setColorMode(state.colorMode === "anomaly" ? "label" : "anomaly");
+    renderAnalysis();
+  });
+  $("btn-view-back").addEventListener("click", () => setView(null));
+  $("hle-level-list").addEventListener("change", (e) => {
+    const k = e.target.dataset.level;
+    if (!k) return;
+    if (e.target.checked) analysis.checked.add(k); else analysis.checked.delete(k);
+    renderAnalysis();
+  });
+  $("lv-all").addEventListener("click", () => { analysis.checked = new Set(HLE_LEVELS.map(([k]) => k)); renderAnalysis(); });
+  $("lv-anomalies").addEventListener("click", () => { analysis.checked = new Set(ANOMALY_LEVELS); renderAnalysis(); });
+  document.addEventListener("pointerdown", (e) => {
+    if (analysisOpen() && !$("analysis-float").contains(e.target) && !e.target.closest("dialog")) toggleAnalysis(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && analysisOpen() && !document.querySelector("dialog[open]")) toggleAnalysis(false);
+  });
+}
+
 // ---------------------------------------------------------------- timeline
 // Drawer under the status bar (as graph2web): the Event nodes shown in the
 // graph (all filters), 100 rows a page, in the SigmaDFT output format
@@ -971,6 +1273,7 @@ function bindRotation() {
 // its page. Export: current list (shown rows) or full list, JSON or CSV.
 
 const TL_PAGE = 100;
+const TL_TABS = { events: GraphFilters.KIND_EVENT, hles: GraphFilters.KIND_HLE };
 const TL_FETCH = 5000;
 const jsonCell = (v) => (v == null ? "" : typeof v === "string" ? v : JSON.stringify(v));
 const TL_COLUMNS = [
@@ -986,16 +1289,25 @@ const TL_COLUMNS = [
   ["files", (r) => r.files, "wide"],
   ["keys", (r) => jsonCell(r.keys), "mono wide"],
 ];
+// High-level events: the grouped output (pipeline.GROUPED_FIELDS)
+const TL_COLUMNS_H = TL_COLUMNS.concat([
+  ["count", (r) => r.count, "num"],
+  ["first_event_id", (r) => r.first_event_id, "num"],
+  ["last_event_id", (r) => r.last_event_id, "num"],
+]);
+const tlColumns = () => (state.tl.tab === "hles" ? TL_COLUMNS_H : TL_COLUMNS);
+const tlRows = () => (state.tl.tab === "hles" ? state.tl.rowsH : state.tl.rows);
 
 function timelineOpen() { return $("btn-timeline").getAttribute("aria-expanded") === "true"; }
 
-// Shown Event nodes in timeline order
-function timelineOrder(all = false) {
+// Shown Event (HLE) nodes in timeline order; HLEs by hle_id = grouped output order
+function timelineOrder(all = false, tab = state.tl.tab) {
   const s = state.s, t = state.times, vis = all ? null : state.visible;
   if (!s || !t) return null;
-  const idx = [];
-  for (let i = 0; i < s.n; i++) if (t.kind[i] === GraphFilters.KIND_EVENT && (!vis || vis[i])) idx.push(i);
+  const idx = [], want = TL_TABS[tab];
+  for (let i = 0; i < s.n; i++) if (t.kind[i] === want && (!vis || vis[i])) idx.push(i);
   const tm = t.tMin, seq = t.seq, pos = t.pos;
+  if (tab === "hles") { idx.sort((a, b) => (seq ? seq[a] - seq[b] : 0) || (tm[a] - tm[b]) || a - b); return idx; }
   if (pos) idx.sort((a, b) => ((pos[a] || 4294967296) - (pos[b] || 4294967296)) || seq[a] - seq[b] || a - b);
   else idx.sort((a, b) => (tm[a] - tm[b]) || (seq ? seq[a] - seq[b] : 0) || a - b);
   return idx;
@@ -1010,23 +1322,42 @@ function setTimelineOpen(open) {
   else renderTimelineCount();
 }
 
-// Header count: shown/total events (cheap, also while the drawer is closed)
-function eventCounts() {
-  const s = state.s, t = state.times, vis = state.visible;
+// Header counts: shown/total events and HLEs (cheap, also while the drawer is closed)
+function eventCounts(tab = state.tl.tab) {
+  const s = state.s, t = state.times, vis = state.visible, want = TL_TABS[tab];
   let all = 0, shown = 0;
   if (s && t) for (let i = 0; i < s.n; i++) {
-    if (t.kind[i] !== GraphFilters.KIND_EVENT) continue;
+    if (t.kind[i] !== want) continue;
     all++;
     if (!vis || vis[i]) shown++;
   }
   return { all, shown };
 }
 
+const countText = ({ all, shown }) => (shown === all ? fmt(all) : `${fmt(shown)}/${fmt(all)}`);
+
+// The High-level events tab: shown while the case has HLEs, until closed (x)
+function hleTabShown() {
+  return !!(state.times && state.times.hles > 0 && !state.tl.hClosed);
+}
+
 function renderTimelineCount() {
-  const ready = !!(state.s && state.times);
-  const { all, shown } = eventCounts();
-  $("tl-count").textContent = !ready ? "" : shown === all ? fmt(all) : `${fmt(shown)}/${fmt(all)}`;
-  $("btn-tl-export").disabled = !ready || !all;
+  const ready = !!(state.s && state.times), tl = state.tl;
+  if (tl.tab === "hles" && !hleTabShown()) tl.tab = "events";
+  $("tl-tab-hles").hidden = !hleTabShown();
+  $("tl-count").textContent = ready ? countText(eventCounts("events")) : "";
+  $("tl-count-h").textContent = ready && hleTabShown() ? countText(eventCounts("hles")) : "";
+  for (const b of document.querySelectorAll("#tl-tabs [role=tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tl.tab));
+  $("btn-tl-export").disabled = !ready || !eventCounts().all;
+}
+
+// Open the drawer on a tab (the HLE tab is shown again if it was closed)
+function showTimelineTab(tab) {
+  const tl = state.tl;
+  if (tab === "hles") tl.hClosed = false;
+  if (tl.tab !== tab) { tl.tab = tab; tl.order = null; tl.page = 0; }
+  if (!timelineOpen()) setTimelineOpen(true);
+  else renderTimeline(true);
 }
 
 // Filters changed (or a case/times loaded): new order, page kept if it still exists
@@ -1036,14 +1367,14 @@ function timelineChanged() {
   if (timelineOpen()) renderTimeline(true);
 }
 
-// Output rows of these nodes (event_id = times seq), cached per case
-async function fetchTimelineRows(indexes) {
-  const db = state.db, seq = state.times.seq, rows = state.tl.rows;
+// Output rows of these nodes (event_id / hle_id = times seq), cached per case
+async function fetchTimelineRows(indexes, tab = state.tl.tab) {
+  const db = state.db, seq = state.times.seq, rows = tab === "hles" ? state.tl.rowsH : state.tl.rows;
   const need = indexes.map((i) => seq[i]).filter((id) => id && !rows.has(id));
   for (let k = 0; k < need.length; k += TL_FETCH) {
     const res = await fetch("api/timeline", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ db, ids: need.slice(k, k + TL_FETCH) }),
+      body: JSON.stringify({ db, kind: tab, ids: need.slice(k, k + TL_FETCH) }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
@@ -1056,7 +1387,7 @@ async function renderTimeline(reorder = false) {
   const tl = state.tl;
   renderTimelineCount();
   if (!timelineOpen()) return;
-  $("tl-headrow").innerHTML = TL_COLUMNS.map(([name]) => `<th scope="col">${esc(name)}</th>`).join("");
+  $("tl-headrow").innerHTML = tlColumns().map(([name]) => `<th scope="col">${esc(name)}</th>`).join("");
   if (!state.s) { tlMessage("No case loaded."); return; }
   if (!state.times) { tlMessage("Loading the event times…"); return; }
   if (reorder || !tl.order) tl.order = timelineOrder();
@@ -1066,14 +1397,14 @@ async function renderTimeline(reorder = false) {
   $("tl-range").textContent = n ? `${fmt(tl.page * TL_PAGE + 1)}–${fmt(Math.min(n, (tl.page + 1) * TL_PAGE))} of ${fmt(n)}` : "";
   $("btn-tl-prev").disabled = tl.page === 0;
   $("btn-tl-next").disabled = tl.page >= pages - 1;
-  if (!n) { tlMessage("No events shown in the graph."); return; }
+  if (!n) { tlMessage(tl.tab === "hles" ? "No high-level events shown in the graph." : "No events shown in the graph."); return; }
   tlMessage("");
   const part = tl.order.slice(tl.page * TL_PAGE, (tl.page + 1) * TL_PAGE);
-  const token = ++tl.token;
+  const token = ++tl.token, tab = tl.tab;
   drawTimelineRows(part);                         // known rows now, the others greyed until fetched
-  const seq = state.times.seq;
-  if (part.some((i) => !tl.rows.has(seq[i]))) {
-    try { await fetchTimelineRows(part); } catch (e) { if (token === tl.token) tlMessage(`Could not load the rows: ${e.message}`); return; }
+  const seq = state.times.seq, cache = tlRows();
+  if (part.some((i) => !cache.has(seq[i]))) {
+    try { await fetchTimelineRows(part, tab); } catch (e) { if (token === tl.token) tlMessage(`Could not load the rows: ${e.message}`); return; }
     if (token === tl.token) drawTimelineRows(part);
   }
 }
@@ -1084,11 +1415,11 @@ function tlMessage(text) {
 }
 
 function drawTimelineRows(part) {
-  const seq = state.times.seq;
+  const seq = state.times.seq, cache = tlRows(), cols = tlColumns();
   $("tl-rows").innerHTML = part.map((i) => {
-    const r = state.tl.rows.get(seq[i]);
-    if (!r) return `<tr class="pending" data-i="${i}"><td class="num">${seq[i] || "…"}</td><td colspan="${TL_COLUMNS.length - 1}">loading</td></tr>`;
-    const cells = TL_COLUMNS.map(([, get, cls = ""]) => {
+    const r = cache.get(seq[i]);
+    if (!r) return `<tr class="pending" data-i="${i}"><td class="num">${seq[i] || "…"}</td><td colspan="${cols.length - 1}">loading</td></tr>`;
+    const cells = cols.map(([, get, cls = ""]) => {
       const v = get(r);
       const text = v == null ? "" : String(v);
       return `<td class="${cls}" title="${esc(text)}">${esc(text)}</td>`;
@@ -1101,7 +1432,7 @@ function drawTimelineRows(part) {
 function timelineFollow(i) {
   const tl = state.tl;
   for (const tr of $("tl-rows").querySelectorAll("tr.sel")) tr.classList.remove("sel");
-  if (!timelineOpen() || i == null || !state.times || state.times.kind[i] !== GraphFilters.KIND_EVENT) return;
+  if (!timelineOpen() || i == null || !state.times || state.times.kind[i] !== TL_TABS[tl.tab]) return;
   if (!tl.order) tl.order = timelineOrder();
   const pos = tl.order.indexOf(i);
   if (pos < 0) return;
@@ -1126,7 +1457,12 @@ function renderExportDialog() {
   for (const b of document.querySelectorAll("[data-xt-format]")) b.setAttribute("aria-pressed", String(b.dataset.xtFormat === xt.format));
   const rows = xt.scope === "current" ? shown : all;
   const detected = state.times && state.times.order === "output";
-  const lines = [xt.scope === "current"
+  const hles = state.tl.tab === "hles";
+  $("tl-export-title").textContent = hles ? "Export high-level events" : "Export timeline";
+  const lines = [hles
+    ? (xt.scope === "current" ? "The high-level events shown in the graph and the timeline (all filters)."
+      : "Every high-level event of the case: the SigmaDFT grouped output file as it is.")
+    : xt.scope === "current"
     ? "The events shown in the graph and the timeline (all filters), in timeline order."
     : detected ? "Every event of the case: the SigmaDFT detection output file as it is." : "Every event of the case (not detected yet: analysis fields are \u201c-\u201d)."];
   if (rows > BIG_EXPORT) lines.push(`${fmt(rows)} rows: about ${Math.round(rows * (xt.format === "json" ? 0.95 : 0.65) / 1000)} MB; the file is written while it downloads.`);
@@ -1145,7 +1481,7 @@ function openExportDialog() {
 async function downloadTimeline() {
   const db = state.db;
   const btn = $("btn-xt-download");
-  const body = { db, scope: xt.scope, format: xt.format, ids: [] };
+  const body = { db, scope: xt.scope, format: xt.format, kind: state.tl.tab, ids: [] };
   if (xt.scope === "current") {
     const order = state.tl.order || (state.tl.order = timelineOrder());
     const seq = state.times.seq;
@@ -1176,6 +1512,16 @@ async function downloadTimeline() {
 
 function bindTimeline() {
   $("btn-timeline").addEventListener("click", () => setTimelineOpen(!timelineOpen()));
+  for (const b of document.querySelectorAll("#tl-tabs [role=tab]")) b.addEventListener("click", () => {
+    if (timelineOpen() && state.tl.tab === b.dataset.tab) setTimelineOpen(false);   // as graph2web: the open tab closes the drawer
+    else showTimelineTab(b.dataset.tab);
+  });
+  $("btn-tl-close-h").addEventListener("click", () => {
+    const tl = state.tl;
+    tl.hClosed = true;
+    if (tl.tab === "hles") { tl.tab = "events"; tl.order = null; tl.page = 0; renderTimeline(true); }
+    renderTimelineCount();
+  });
   $("btn-tl-prev").addEventListener("click", () => { state.tl.page--; renderTimeline(); $("tl-body").scrollTop = 0; });
   $("btn-tl-next").addEventListener("click", () => { state.tl.page++; renderTimeline(); $("tl-body").scrollTop = 0; });
   $("tl-rows").addEventListener("click", (e) => {
@@ -1219,7 +1565,7 @@ async function loadTimes(db, s) {
     const pos = version >= 3 && tmeta.order === "output" ? new Uint32Array(buf, off + 20 * s.n, s.n) : null;
     const kind = GraphFilters.kinds(s.n, s.nodeLabel, s.meta.labels, tMin);
     const span = GraphFilters.eventSpan(kind, tMin);
-    state.times = { tMin, tMax, kind, span, seq, pos, order: tmeta.order || "time" };
+    state.times = { tMin, tMax, kind, span, seq, pos, order: tmeta.order || "time", hles: tmeta.hles || 0 };
     state.histView = span;
     renderTimeSection();
     timelineChanged();
@@ -1595,16 +1941,7 @@ function bind() {
   });
   $("opt-links").addEventListener("change", (e) => state.graph && state.graph.setConfigPartial({ renderLinks: e.target.checked }));
   $("opt-fps").addEventListener("change", syncFpsMonitor);
-  document.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => {
-    state.colorMode = b.dataset.color;
-    renderChips();
-    renderColorLegend();
-    document.querySelectorAll("[data-color]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-    if (!state.graph) return;
-    state.graph.setPointColors(pointColors());
-    state.graph.render();
-    renderLegend();
-  }));
+  document.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => setColorMode(b.dataset.color)));
   document.querySelectorAll("[data-theme-choice]").forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.themeChoice === document.documentElement.dataset.theme));
     b.addEventListener("click", () => applyTheme(b.dataset.themeChoice));
@@ -1612,6 +1949,7 @@ function bind() {
   bindSettings();
   bindNewCase();
   bindTimeline();
+  bindAnalysis();
   $("types").addEventListener("change", (e) => {
     const box = e.target.closest("input");
     if (!box || !state.s) return;

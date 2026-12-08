@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from timeline2graphdft import config
 import base64
 
-from graph2web.cases import Cases, CaseError, get_job, active_job, row_positions, _rows_by_id
+from graph2web.cases import Cases, CaseError, get_job, active_job, row_positions, _rows_by_id, _new_grouped_row
 from sigmadft import pipeline
 import csv
 import io
@@ -162,6 +162,85 @@ def cases() -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------- connection (Settings > Database)
+
+# ---------------------------------------------------------------- Analysis (graph2web's case pipeline)
+
+@app.get("/api/case")
+def case_info(db: str = Query(...)) -> Dict[str, Any]:
+    """Case metadata (:Case node) and its running job, if any."""
+    _check(db)
+    try:
+        out = _cases.case_info(db)
+    except CaseError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except (DriverError, Neo4jError) as e:
+        raise HTTPException(status_code=502, detail=_error_text(e))
+    if out.get("case"):
+        out["case"] = {k: _value(v) for k, v in out["case"].items()}
+    return out
+
+
+class DetectRequest(BaseModel):
+    rule_source: str = "all"
+
+
+@app.post("/api/cases/{db}/detect")
+def detect(db: str, req: DetectRequest, request: Request) -> Dict[str, Any]:
+    """Anomaly detection with SigmaDFT (replaces an earlier detection and its
+    high-level events); from this machine only."""
+    _local_only(request)
+    _check(db)
+    try:
+        return {"job": _cases.start_detect(db, req.rule_source).to_dict()}
+    except CaseError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except (DriverError, Neo4jError) as e:
+        raise HTTPException(status_code=502, detail=_error_text(e))
+
+
+@app.get("/api/levels")
+def levels(db: str = Query(...)) -> Dict[str, Any]:
+    """Event nodes per level of the whole case (pipeline.event_level, what the
+    event reconstruction filters on); events not detected yet = pending."""
+    _check(db)
+    counts = {level: 0 for level in pipeline.HLE_LEVELS}
+    pending = 0
+    try:
+        with structure.read_session(driver(), db) as s:
+            for r in s.run("MATCH (e:Event) RETURN e.sigmadft_type AS type, "
+                           "e.sigmadft_type_candidate AS cand, count(*) AS n"):
+                if not r["type"] or r["type"] == "-":
+                    pending += r["n"]
+                    continue
+                cand = r["cand"]
+                if isinstance(cand, str):
+                    try:
+                        cand = json.loads(cand)
+                    except ValueError:
+                        cand = None
+                counts[pipeline.event_level({"type": r["type"], "type_candidate": cand})] += r["n"]
+    except (DriverError, Neo4jError) as e:
+        raise HTTPException(status_code=502, detail=_error_text(e))
+    return {"counts": counts, "pending": pending}
+
+
+class ReconstructRequest(BaseModel):
+    levels: Optional[List[str]] = None   # event levels to include (pipeline.HLE_LEVELS); None = all
+
+
+@app.post("/api/cases/{db}/reconstruct")
+def reconstruct(db: str, request: Request, req: Optional[ReconstructRequest] = None) -> Dict[str, Any]:
+    """Event reconstruction: high-level events from the current detection
+    (replaces earlier ones); from this machine only."""
+    _local_only(request)
+    _check(db)
+    try:
+        return {"job": _cases.start_reconstruct(db, req.levels if req else None).to_dict()}
+    except CaseError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except (DriverError, Neo4jError) as e:
+        raise HTTPException(status_code=502, detail=_error_text(e))
+
 
 class ConnectionRequest(BaseModel):
     uri: str
@@ -307,7 +386,8 @@ EXPORT_CHUNK = 5000
 
 class TimelineRequest(BaseModel):
     db: str
-    ids: List[int]          # event_id of the rows wanted
+    ids: List[int]          # event_id (or hle_id) of the rows wanted
+    kind: str = "events"    # events | hles (grouped output)
 
 
 def _case_info(db: str) -> Dict[str, Any]:
@@ -316,6 +396,18 @@ def _case_info(db: str) -> Dict[str, Any]:
         return _cases._case(writer)
     finally:
         writer.close()
+
+
+def _hle_rows(info: Dict[str, Any], ids: List[int]) -> List[Dict[str, Any]]:
+    """Grouped output rows of these hle ids (output order), current columns."""
+    grouped = info.get("grouped_output")
+    if info.get("stage") != "reconstructed" or not grouped:
+        raise CaseError("No high-level events yet: run event reconstruction first.", 409)
+    return [_new_grouped_row(row) for row in _rows_by_id(grouped, ids)]
+
+
+def _rows_of(kind: str, db: str, info: Dict[str, Any], ids: List[int]) -> List[Dict[str, Any]]:
+    return _hle_rows(info, ids) if kind == "hles" else _event_rows(db, info, ids)
 
 
 def _event_rows(db: str, info: Dict[str, Any], ids: List[int]) -> List[Dict[str, Any]]:
@@ -331,23 +423,27 @@ def timeline_rows(req: TimelineRequest) -> Dict[str, Any]:
     _check(req.db)
     if len(req.ids) > TIMELINE_MAX:
         raise HTTPException(status_code=400, detail=f"At most {TIMELINE_MAX} rows per request.")
+    if req.kind not in ("events", "hles"):
+        raise HTTPException(status_code=400, detail="kind must be events or hles.")
     try:
         info = _case_info(req.db)
-        rows = _event_rows(req.db, info, req.ids) if req.ids else []
+        rows = _rows_of(req.kind, req.db, info, req.ids) if req.ids else []
     except CaseError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
     except (DriverError, Neo4jError) as e:
         raise HTTPException(status_code=502, detail=_error_text(e))
     for row in rows:
         row.pop("_order", None)
-    return {"stage": info.get("stage"), "fields": pipeline.FIELDS, "rows": rows}
+    return {"stage": info.get("stage"), "rows": rows,
+            "fields": pipeline.GROUPED_FIELDS if req.kind == "hles" else pipeline.FIELDS}
 
 
 class ExportRequest(BaseModel):
     db: str
     scope: str              # current | full
     format: str             # json | csv
-    ids: List[int] = []     # current: event_id of the shown rows, in timeline order
+    ids: List[int] = []     # current: event_id (hle_id) of the shown rows, in timeline order
+    kind: str = "events"    # events | hles
 
 
 _exports: Dict[str, Dict[str, Any]] = {}     # token -> prepared export (10 minutes)
@@ -371,10 +467,10 @@ def _json_rows(rows_iter):
     yield ("{}" if k == 0 else nl + "}").encode("utf-8")
 
 
-def _csv_rows(rows_iter):
+def _csv_rows(rows_iter, fields=None):
     """pipeline.write_rows_csv written chunk by chunk."""
     buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=pipeline.FIELDS, extrasaction="ignore")
+    writer = csv.DictWriter(buf, fieldnames=fields or pipeline.FIELDS, extrasaction="ignore")
     writer.writeheader()
     for rows in rows_iter:
         for record in rows:
@@ -397,8 +493,8 @@ def prepare_export(req: ExportRequest) -> Dict[str, Any]:
     disk instead of the browser's memory). full = every event of the case: the
     detection output file as it is once detected; current = the given rows."""
     _check(req.db)
-    if req.scope not in ("current", "full") or req.format not in ("json", "csv"):
-        raise HTTPException(status_code=400, detail="scope must be current or full, format json or csv.")
+    if req.scope not in ("current", "full") or req.format not in ("json", "csv") or req.kind not in ("events", "hles"):
+        raise HTTPException(status_code=400, detail="scope must be current or full, format json or csv, kind events or hles.")
     if active_job(req.db):
         raise HTTPException(status_code=409, detail="Wait until the running job of this case has finished.")
     try:
@@ -407,8 +503,21 @@ def prepare_export(req: ExportRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=e.status, detail=str(e))
     detection = info.get("detection_output") if info.get("stage") in ("detected", "reconstructed") else None
     stem = Path(detection).stem if detection else req.db[len("sigmadft-"):]
-    job: Dict[str, Any] = {"db": req.db, "format": req.format, "info": info}
-    if req.scope == "full":
+    job: Dict[str, Any] = {"db": req.db, "format": req.format, "info": info, "kind": req.kind}
+    if req.kind == "hles":
+        grouped = info.get("grouped_output") if info.get("stage") == "reconstructed" else None
+        if not grouped:
+            raise HTTPException(status_code=409, detail="No high-level events yet: run event reconstruction first.")
+        stem = Path(grouped).stem
+        ready = Path(grouped) if req.format == "json" else Path(grouped).with_suffix(".csv")
+        if req.scope == "full" and ready.is_file():
+            job.update(path=str(ready), name=ready.name)
+        elif req.scope == "full":
+            positions = row_positions(grouped) or {}
+            job.update(ids=sorted(positions, key=positions.get), name=f"{stem}.{req.format}")
+        else:
+            job.update(ids=list(req.ids), name=f"{stem}_filtered.{req.format}")
+    elif req.scope == "full":
         ready = (Path(detection) if req.format == "json" else Path(detection).with_suffix(".csv")) if detection else None
         if ready and ready.is_file():
             job.update(path=str(ready), name=ready.name)
@@ -442,22 +551,24 @@ def download_export(token: str) -> Response:
     if "path" in job:
         return FileResponse(job["path"], filename=job["name"],
                             media_type="application/json" if job["format"] == "json" else "text/csv")
-    db, info, ids = job["db"], job["info"], job["ids"]
+    db, info, ids, kind = job["db"], job["info"], job["ids"], job["kind"]
 
     def chunks():
         # once detected the rows come out in output order whatever the order asked
-        detected = info.get("stage") in ("detected", "reconstructed") and info.get("detection_output")
+        source = (info.get("grouped_output") if kind == "hles" else
+                  info.get("detection_output") if info.get("stage") in ("detected", "reconstructed") else None)
         order = ids
-        if detected:
-            positions = row_positions(info["detection_output"]) or {}
+        if source:
+            positions = row_positions(source) or {}
             order = sorted(ids, key=lambda i: positions.get(i, 1 << 40))
         for k in range(0, len(order), EXPORT_CHUNK):
-            rows = _event_rows(db, info, order[k:k + EXPORT_CHUNK])
+            rows = _rows_of(kind, db, info, order[k:k + EXPORT_CHUNK])
             for row in rows:
                 row.pop("_order", None)
             yield rows
 
-    body = _json_rows(chunks()) if job["format"] == "json" else _csv_rows(chunks())
+    body = (_json_rows(chunks()) if job["format"] == "json" else
+            _csv_rows(chunks(), pipeline.GROUPED_FIELDS if kind == "hles" else pipeline.FIELDS))
     return StreamingResponse(body, headers=headers,
                              media_type="application/json" if job["format"] == "json" else "text/csv")
 

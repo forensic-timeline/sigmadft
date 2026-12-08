@@ -97,6 +97,57 @@
     <div id="graph" aria-label="Graph of the whole case"></div>
     <div id="labels" aria-hidden="true"></div>
     <div id="tooltip" role="tooltip" hidden></div>
+    <div id="view-banner" role="status" hidden>
+      <span id="view-banner-text"></span>
+      <button id="btn-view-back" type="button">Back to full graph</button>
+    </div>
+    <div id="analysis-float" hidden>
+      <button id="btn-analysis" type="button" class="float-btn" aria-expanded="false" aria-controls="analysis-panel"
+              title="Analysis of this case: anomaly detection, event reconstruction"><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M9.9 9.9 13.5 13.5M6.75 4.5v2.6"/><circle cx="6.75" cy="9" r=".55" fill="currentColor" stroke="none"/></svg><span>Analysis</span><span id="analysis-stage" class="total"></span></button>
+      <section id="analysis-panel" aria-label="Analysis" hidden>
+        <dl id="case-facts" class="case-facts"></dl>
+        <section class="step" id="step-detect">
+          <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-detect-body">
+            <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M8 2.2 14.2 13H1.8Z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.2" r=".5" fill="currentColor" stroke="none"/></svg><span class="step-name">Anomaly detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+          </button>
+          <div id="step-detect-body" class="step-body" hidden>
+            <p id="detect-status" class="step-status"></p>
+            <div class="step-row">
+              <label class="sr-only" for="detect-source">Rules</label>
+              <select id="detect-source">
+                <option value="all">All rules</option>
+                <option value="atlas">Atlas rules</option>
+                <option value="sigma">Sigma rules</option>
+              </select>
+              <button id="btn-detect" type="button" class="primary">Run</button>
+              <button id="btn-anomaly-color" type="button" class="icon-btn" aria-pressed="false" aria-label="Color nodes by anomaly"
+                      title="Color nodes by anomaly: anomaly or not anomaly" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
+            </div>
+            <p id="detect-msg" class="db-result" role="status"></p>
+          </div>
+        </section>
+        <section class="step" id="step-reconstruct">
+          <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-reconstruct-body">
+            <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2 14 5 8 8 2 5Z"/><path d="M2 8l6 3 6-3M2 11l6 3 6-3"/></svg><span class="step-name">Event reconstruction</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+          </button>
+          <div id="step-reconstruct-body" class="step-body" hidden>
+            <p id="reconstruct-status" class="step-status"></p>
+            <fieldset id="hle-levels" class="hle-levels">
+              <legend>Include in high-level events
+                <span class="lv-links"><button type="button" class="link" id="lv-all">All</button> ·
+                <button type="button" class="link" id="lv-anomalies">Anomalies only</button></span></legend>
+              <div id="hle-level-list"></div>
+            </fieldset>
+            <div class="step-row">
+              <button id="btn-reconstruct" type="button" class="primary">Build high-level events</button>
+              <button id="btn-hle-show" type="button" class="icon-btn" aria-pressed="false" aria-label="Show the high-level event chain"
+                      title="Show the high-level event chain (high-level events linked by FOLLOWED_BY)" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
+            </div>
+            <p id="reconstruct-msg" class="db-result" role="status"></p>
+          </div>
+        </section>
+      </section>
+    </div>
     <div id="graph-float">
     <section id="graph-panel" aria-label="Graph" hidden>
       <button id="btn-graph-panel" type="button" class="legend-toggle" aria-expanded="true" aria-controls="graph-panel-body"
@@ -150,7 +201,14 @@
           <svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.75" cy="4" r=".6" fill="currentColor"/><circle cx="2.75" cy="8" r=".6" fill="currentColor"/><circle cx="2.75" cy="12" r=".6" fill="currentColor"/></svg>
           <span>Timeline</span>
         </button>
-        <span class="tl-tab" role="tab" aria-selected="true">Low-level events <span id="tl-count" class="total"></span></span>
+        <span id="tl-tabs" class="tl-tabs" role="tablist" aria-label="Timeline tables">
+          <button type="button" role="tab" class="tl-tab" data-tab="events" aria-selected="true" aria-controls="tl-body">Low-level events <span id="tl-count" class="total"></span></button>
+          <span id="tl-tab-hles" class="tab-wrap" hidden>
+            <button type="button" role="tab" class="tl-tab" data-tab="hles" aria-selected="false" aria-controls="tl-body">High-level events <span id="tl-count-h" class="total"></span></button>
+            <button type="button" id="btn-tl-close-h" class="tab-close" aria-label="Close the High-level events tab"
+                    title="Close (open it again from Analysis &gt; Event reconstruction &gt; Show high-level event chain)">&times;</button>
+          </span>
+        </span>
         <span class="spacer"></span>
         <span id="tl-pager" hidden>
           <button id="btn-tl-prev" type="button" aria-label="Previous page">Prev</button>

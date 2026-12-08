@@ -145,7 +145,7 @@ body.no-sidebar #sidebar { display: none; }
   color: var(--ink); cursor: pointer; }
 .legend-toggle:hover { background: var(--raised); }
 .legend-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.legend-toggle[aria-expanded="true"] .caret { transform: rotate(90deg); }
+.legend-toggle[aria-expanded="true"] .caret, .step-toggle[aria-expanded="true"] .caret { transform: rotate(90deg); }
 #color-legend-list { margin-top: 4px; overflow-y: auto; min-height: 0; }
 #color-legend-list li span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -277,7 +277,16 @@ dialog h2 { margin: 0 0 10px; font-size: 16px; }
   flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); }
 .tl-head { display: flex; align-items: center; gap: 12px; height: 33px; flex: none; padding: 0 10px; }
 .tl-toggle { width: auto !important; margin: 0 !important; }
-.tl-tab { font-size: 12px; color: var(--ink); border-bottom: 2px solid var(--ink); padding: 2px 0; }
+.tl-tabs { display: inline-flex; align-items: stretch; gap: 14px; height: 100%; }
+.tl-tab { font-size: 12px; color: var(--ink-soft); background: none; border: 0; border-bottom: 2px solid transparent;
+  border-radius: 0; padding: 2px 0; height: 100%; }
+.tl-tab:hover { color: var(--ink); }
+.tl-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.tl-tab:disabled { color: var(--ink-faint); }
+.tab-wrap { display: inline-flex; align-items: stretch; gap: 2px; }
+.tab-wrap[hidden] { display: none; }
+.tab-close { background: none; border: 0; padding: 0 4px; font-size: 14px; line-height: 1; color: var(--ink-faint); }
+.tab-close:hover { color: var(--ink); }
 #tl-pager { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-soft); }
 #tl-pager[hidden] { display: none; }
 #tl-pager button { padding: 1px 8px; font-size: 12px; }
@@ -303,3 +312,61 @@ dialog h2 { margin: 0 0 10px; font-size: 16px; }
 .tl-export { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; font-size: 12px; }
 #tl-export-dialog { width: min(460px, calc(100vw - 32px)); }
 .xt-sub { margin: 10px 0 0; }
+
+/* Analysis (as graph2web): floating button top left of the graph, popover with
+   the case facts and the analysis steps (stage 1: anomaly detection) */
+#analysis-float { position: absolute; z-index: 4; top: 10px; left: 10px; display: flex; flex-direction: column;
+  align-items: flex-start; gap: 6px; max-height: calc(100% - var(--bottom-h) - 20px); }
+#analysis-float[hidden] { display: none; }
+.float-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; padding: 5px 10px; font-size: 13px; }
+.float-btn[aria-expanded="true"] { background: var(--raised); border-color: var(--ink-faint); }
+.float-btn .total { color: var(--ink-faint); font-size: 12px; }
+#analysis-panel { width: 320px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 10px 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); font-size: 13px; }
+#analysis-panel[hidden] { display: none; }
+.case-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0 0 10px; font-size: 12px; }
+.case-facts dt { color: var(--ink-faint); }
+.case-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.step { border-top: 1px solid var(--line); padding-top: 8px; }
+.step-toggle { display: flex; align-items: center; gap: 7px; width: 100%; background: none; border: 0; padding: 2px 0;
+  font-weight: 600; text-align: left; }
+.step-toggle .step-name { flex: 1; }
+.step-done { display: none; color: var(--ink); }
+.step.done .step-done { display: inline; }
+.step-body { padding: 6px 0 2px 21px; }
+.step-body[hidden] { display: none; }
+.step-status { margin: 0 0 8px; color: var(--ink-soft); font-size: 12px; line-height: 1.45; }
+.step-row { display: flex; align-items: center; gap: 8px; }
+.step-row select { font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--raised); color: var(--ink); }
+.step-body .db-result:empty { display: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Event reconstruction: levels that go into high-level events */
+.step + .step { margin-top: 8px; }
+.hle-levels { border: 0; padding: 0; margin: 0 0 10px; }
+.hle-levels legend { padding: 0; margin-bottom: 4px; font-size: 12px; color: var(--ink-soft); display: flex; width: 100%; }
+.lv-links { margin-left: auto; color: var(--ink-faint); }
+button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-decoration: underline;
+  text-underline-offset: 2px; cursor: pointer; }
+button.link:disabled { color: var(--ink-faint); cursor: default; }
+#hle-level-list label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 1px 0; }
+#hle-level-list .n { margin-left: auto; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+#hle-level-list label.zero { color: var(--ink-faint); }
+
+/* View banner (as graph2web): a view that shows part of the graph, e.g. the
+   high-level event chain; centred between Analysis (left) and Graph/Legend (right) */
+#view-banner { position: absolute; z-index: 4; top: 10px; left: 50%; transform: translateX(-50%);
+  max-width: max(260px, calc(100% - 2 * 270px)); display: flex; align-items: center; gap: 10px;
+  background: var(--panel); border: 1px solid var(--ink-faint); border-radius: 6px; padding: 5px 6px 5px 12px; font-size: 13px; }
+#view-banner[hidden] { display: none; }
+#view-banner-text { min-width: 0; }
+#btn-view-back { flex: none; white-space: nowrap; }
+
+/* Icon buttons at the right end of a step row (as graph2web) */
+.step-row .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 28px;
+  padding: 0; color: var(--ink-soft); flex: none; margin-left: auto; }
+.step-row .icon-btn:hover:not(:disabled), .step-row .icon-btn[aria-pressed="true"] { color: var(--ink); }
+.step-row .icon-btn[aria-pressed="true"] { background: var(--raised); border-color: var(--ink-faint); }
+.step-row .icon-btn svg { display: block; }
