@@ -370,3 +370,13 @@ button.link:disabled { color: var(--ink-faint); cursor: default; }
 .step-row .icon-btn:hover:not(:disabled), .step-row .icon-btn[aria-pressed="true"] { color: var(--ink); }
 .step-row .icon-btn[aria-pressed="true"] { background: var(--raised); border-color: var(--ink-faint); }
 .step-row .icon-btn svg { display: block; }
+
+/* Multi-select (Ctrl + drag a box, Ctrl + click a node); selected nodes are
+   highlighted (cosmos.gl greys the others out) and move together */
+#select-box { position: absolute; z-index: 2; pointer-events: none; border: 1px dashed var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent); }
+#select-box[hidden] { display: none; }
+#sel-info { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 14px;
+  font-variant-numeric: tabular-nums; color: var(--ink); }
+#sel-info[hidden] { display: none; }
+button.mini { padding: 0 7px; font-size: 11.5px; line-height: 17px; }

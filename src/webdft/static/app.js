@@ -48,7 +48,9 @@ const state = {
   labelTrack: null,            // label candidates (node indexes, highest degree first)
   labelAsked: new Set(),       // nodes whose texts were requested for a label
   rotation: 0, rotationTarget: 0,   // degrees the positions are turned / slider value
-  tl: { order: null, page: 0, token: 0, rows: new Map(), rowsH: new Map(), tab: "events", hClosed: false },   // timeline: shown events in order, page, event_id -> output row
+  tl: { order: null, page: 0, token: 0, rows: new Map(), rowsH: new Map(), tab: "events", hClosed: false },
+  sel: new Set(),              // multi-selected node indices
+  pinned: new Set(),   // timeline: shown events in order, page, event_id -> output row
   labelFrame: 0, labelDrawn: 0, labelTrackSet: new Set(), labelHubs: new Set(),
   labelSampled: new Map(), labelSampleStale: true,
   visible: null,               // Uint8Array (1 = shown) or null = every node shown
@@ -405,12 +407,35 @@ function draw() {
     onZoomStart: (_e, userDriven) => { if (userDriven) state.userMoved = true; },
     onZoom: () => scheduleLabels(),
     onZoomEnd: () => refreshLabelSample(),
-    onPointMouseOver: (i) => showTooltip(i),
-    onPointMouseOut: () => hideTooltip(),
-    onPointClick: (i) => select(i),
-    onBackgroundClick: () => closeInspector(),
+    onPointMouseOver: (i) => { state.hoverIdx = i; showTooltip(i); },
+    onPointMouseOut: () => { state.hoverIdx = null; hideTooltip(); },
+    onPointClick: (i, _pos, e) => { if (!state.justDragged && !(e && (e.ctrlKey || e.metaKey))) select(i); },
+    // Drag a node (as graph2web): the camera does not move, the layout keeps
+    // running, and the dragged node is pinned (double-click unpins it)
+    enableDrag: true,
+    onDragStart: (e) => { state.drag = startGroupDrag(state.hoverIdx, e); hideTooltip(); },
+    onDrag: (e) => { if (state.drag) { state.drag.moved = true; moveGroup(state.drag, e); } scheduleLabels(); },
+    onDragEnd: () => {
+      const d = state.drag;
+      state.drag = null;
+      if (!d || d.i == null || !d.moved) return;
+      state.justDragged = true;                  // the click that ends a drag does not select
+      setTimeout(() => { state.justDragged = false; }, 0);
+      if (d.group) pinNodes([d.i, ...d.group]);
+      else pinNode(d.i, true);
+      refreshLabelSample();
+    },
+    onBackgroundClick: (e) => {
+      if (e && (e.ctrlKey || e.metaKey)) return;     // Ctrl + click/box = selection
+      if (state.sel.size) clearSelection();
+      closeInspector();
+    },
   });
   graph.setPointPositions(state.positions);
+  state.pinned = new Set();
+  state.sel = new Set();
+  renderSelection();
+  if (!state.dblBound) { state.dblBound = true; $("graph").addEventListener("dblclick", onGraphDblClick, true); }
   graph.setPointColors(pointColors());
   graph.setPointSizes(state.sizes = pointSizes());
   graph.setLinks(links);
@@ -621,6 +646,11 @@ function applyFiltersNow() {
   g.render(undefined, 0);
   if (wasRunning && !g.isSimulationRunning) g.unpause();
   if (state.selected != null && vis && !vis[state.selected]) closeInspector();
+  if (vis && state.sel.size) {
+    let dropped = 0;
+    for (const i of [...state.sel]) if (!vis[i]) { state.sel.delete(i); dropped++; }
+    if (dropped) applySelection();
+  }
   if (changed) updateLabelTrack();
   renderLegend();
   renderTypes();
@@ -1788,6 +1818,7 @@ function select(i, zoom = false) {
   } else {
     highlight = undefined;   // hub: only the focus ring, greying out the rest would hide the graph
   }
+  if (state.sel.size) highlight = [...state.sel];
   g.setConfigPartial({ focusedPointIndex: i, highlightedPointIndices: highlight });
   if (zoom) { state.userMoved = true; g.zoomToPointByIndex(i, 600, 3, false); }
   renderInspector(i);
@@ -1796,12 +1827,160 @@ function select(i, zoom = false) {
   timelineFollow(i);
 }
 
+// ---- multi-select: Ctrl + drag a box on the graph adds the shown nodes in it,
+// Ctrl + click a node adds or removes it; Esc / a plain click on the background
+// clears. Dragging a selected node moves them all (then all are pinned).
+function renderSelection() {
+  const n = state.sel ? state.sel.size : 0;
+  $("sel-info").hidden = !n;
+  $("sel-count").textContent = `${fmt(n)} node${n === 1 ? "" : "s"} selected`;
+}
+
+function applySelection() {
+  const g = state.graph;
+  renderSelection();
+  if (!g) return;
+  if (state.selected != null) { select(state.selected); return; }      // keeps the focus ring
+  g.setConfigPartial({ highlightedPointIndices: state.sel.size ? [...state.sel] : undefined });
+}
+
+function clearSelection() {
+  if (!state.sel.size) return;
+  state.sel.clear();
+  applySelection();
+  if (state.selected == null && state.graph) state.graph.setConfigPartial({ highlightedPointIndices: undefined });
+}
+
+function addToSelection(indices) {
+  const vis = state.visible;
+  for (const i of indices) if (!vis || vis[i]) state.sel.add(i);
+  applySelection();
+}
+
+function bindSelection() {
+  const host = $("graph"), box = $("select-box");
+  let start = null;
+  const local = (e) => {
+    const r = host.getBoundingClientRect();
+    return [Math.max(0, Math.min(r.width, e.clientX - r.left)), Math.max(0, Math.min(r.height, e.clientY - r.top))];
+  };
+  host.addEventListener("pointerdown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.button !== 0 || !state.graph) return;
+    start = { p: local(e), id: e.pointerId, moved: false, node: state.hoverIdx };
+    try { host.setPointerCapture(e.pointerId); } catch (_) { /* pointer already gone */ }
+    e.preventDefault();
+  }, true);
+  host.addEventListener("pointermove", (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const p = local(e);
+    if (!start.moved && Math.hypot(p[0] - start.p[0], p[1] - start.p[1]) < 4) return;
+    start.moved = true;
+    const hr = host.getBoundingClientRect(), sr = $("stage").getBoundingClientRect();
+    box.hidden = false;
+    box.style.left = `${hr.left - sr.left + Math.min(p[0], start.p[0])}px`;
+    box.style.top = `${hr.top - sr.top + Math.min(p[1], start.p[1])}px`;
+    box.style.width = `${Math.abs(p[0] - start.p[0])}px`;
+    box.style.height = `${Math.abs(p[1] - start.p[1])}px`;
+  });
+  const end = (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const s0 = start;
+    start = null;
+    box.hidden = true;
+    try { host.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
+    if (s0.moved) {
+      const p = local(e);
+      addToSelection(Array.from(state.graph.findPointsInRect([s0.p, p]) || []));
+    } else if (s0.node != null) {               // Ctrl + click a node: add or remove it
+      if (state.sel.has(s0.node)) state.sel.delete(s0.node); else state.sel.add(s0.node);
+      applySelection();
+    }
+  };
+  host.addEventListener("pointerup", end);
+  host.addEventListener("pointercancel", end);
+  $("btn-sel-clear").addEventListener("click", clearSelection);
+  $("btn-sel-unpin").addEventListener("click", () => {
+    const g = state.graph;
+    let k = 0;
+    for (const i of state.sel) if (state.pinned.delete(i)) k++;
+    if (g) g.setPinnedPoints([...state.pinned]);
+    if (state.selected != null) renderInspector(state.selected);
+    setStatus(`Unpinned ${fmt(k)} node${k === 1 ? "" : "s"}. ${fmt(state.pinned.size)} pinned left.`);
+  });
+}
+
+// Group drag: the dragged node is moved by cosmos.gl, the other selected nodes
+// by us, by the same offset in graph space (from the pointer), once a frame
+function startGroupDrag(i, e) {
+  const d = { i, moved: false };
+  const g = state.graph;
+  if (i == null || !state.sel.has(i) || state.sel.size < 2 || !g) return d;
+  d.group = [...state.sel].filter((j) => j !== i);
+  const pos = g.getPointPositionsArray();
+  d.base = new Float32Array(d.group.length * 2);
+  d.group.forEach((j, k) => { d.base[2 * k] = pos[2 * j]; d.base[2 * k + 1] = pos[2 * j + 1]; });
+  d.from = pointerSpace(e);
+  return d;
+}
+
+function pointerSpace(e) {
+  const src = e && e.sourceEvent ? e.sourceEvent : e;
+  const r = $("graph").getBoundingClientRect();
+  const x = src && src.clientX != null ? src.clientX - r.left : (e ? e.x : 0);
+  const y = src && src.clientY != null ? src.clientY - r.top : (e ? e.y : 0);
+  return state.graph.screenToSpacePosition([x, y]);
+}
+
+function moveGroup(d, e) {
+  if (!d.group) return;
+  d.last = e;
+  if (d.frame) return;
+  d.frame = requestAnimationFrame(() => {
+    d.frame = 0;
+    const g = state.graph;
+    if (!g || state.drag !== d) return;
+    const to = pointerSpace(d.last), dx = to[0] - d.from[0], dy = to[1] - d.from[1];
+    const out = new Float32Array(d.base.length);
+    for (let k = 0; k < out.length; k += 2) { out[k] = d.base[k] + dx; out[k + 1] = d.base[k + 1] + dy; }
+    g.setPointPositionsByIndices(d.group, out);
+  });
+}
+
+function pinNodes(indices) {
+  const g = state.graph;
+  if (!g) return;
+  for (const i of indices) state.pinned.add(i);
+  g.setPinnedPoints([...state.pinned]);
+  if (state.selected != null) renderInspector(state.selected);
+  setStatus(`Moved and pinned ${fmt(indices.length)} nodes (${fmt(state.pinned.size)} pinned): double-click a pinned node to unpin it, or Unpin.`);
+}
+
+// Pinned nodes stay where they were dropped while the layout runs; not saved
+function pinNode(i, on) {
+  const g = state.graph;
+  if (!g || i == null) return;
+  g.setPinnedPoint(i, on);
+  if (on) state.pinned.add(i); else state.pinned.delete(i);
+  if (state.selected === i) renderInspector(i);
+  setStatus(on ? `Pinned ${state.pinned.size} node${state.pinned.size === 1 ? "" : "s"}: double-click a pinned node to unpin it.`
+               : `Unpinned. ${state.pinned.size} pinned node${state.pinned.size === 1 ? "" : "s"} left.`);
+}
+
+function onGraphDblClick(e) {
+  const i = state.hoverIdx;
+  if (i == null || !state.pinned || !state.pinned.has(i)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pinNode(i, false);
+}
+
 function closeInspector() {
   state.selected = null;
   $("inspector").hidden = true;
   scheduleLabels();
   timelineFollow(null);
-  if (state.graph) state.graph.setConfigPartial({ focusedPointIndex: undefined, highlightedPointIndices: undefined });
+  if (state.graph) state.graph.setConfigPartial({ focusedPointIndex: undefined,
+    highlightedPointIndices: state.sel && state.sel.size ? [...state.sel] : undefined });
 }
 
 const SHOW_FIRST = ["datetime", "timestamp_desc", "sigmadft_type", "sigmadft_category", "log_file", "log_type",
@@ -1842,6 +2021,7 @@ async function renderInspector(i) {
   const chips = me.labels.map((l) => `<span class="chip"><span class="sw" style="background:${labelColor(l)}"></span>${esc(l)}</span>`);
   if (f & FLAG.anomaly) chips.push(`<span class="chip"><span class="sw" style="background:${T.palette[7]}"></span>anomaly</span>`);
   if (f & FLAG.unrecognized) chips.push(`<span class="chip">unrecognized</span>`);
+  if (state.pinned && state.pinned.has(i)) chips.push(`<span class="chip" title="Dragged here: the layout does not move it. Double-click the node to unpin it.">pinned</span>`);
 
   const facts = SHOW_FIRST.filter((k) => p[k] != null && p[k] !== "")
     .map((k) => `<dt>${esc(k)}</dt><dd>${esc(shorten(p[k], 300))}</dd>`).join("");
@@ -1950,6 +2130,7 @@ function bind() {
   bindNewCase();
   bindTimeline();
   bindAnalysis();
+  bindSelection();
   $("types").addEventListener("change", (e) => {
     const box = e.target.closest("input");
     if (!box || !state.s) return;
@@ -1992,7 +2173,10 @@ function bind() {
     if (b) select(Number(b.dataset.node), true);
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !document.querySelector("dialog[open]") && state.selected != null) closeInspector();
+    if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+      if (state.sel && state.sel.size) clearSelection();
+      else if (state.selected != null) closeInspector();
+    }
   });
 }
 

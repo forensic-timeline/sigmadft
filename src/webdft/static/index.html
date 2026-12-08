@@ -96,6 +96,7 @@
   <main id="stage">
     <div id="graph" aria-label="Graph of the whole case"></div>
     <div id="labels" aria-hidden="true"></div>
+    <div id="select-box" aria-hidden="true" hidden></div>
     <div id="tooltip" role="tooltip" hidden></div>
     <div id="view-banner" role="status" hidden>
       <span id="view-banner-text"></span>
@@ -191,6 +192,9 @@
     </div>
     <footer id="statusbar">
       <span id="status">Choose a case to start.</span>
+      <span id="sel-info" hidden><span id="sel-count"></span>
+        <button id="btn-sel-unpin" type="button" class="mini" title="Unpin the selected nodes">Unpin</button>
+        <button id="btn-sel-clear" type="button" class="mini" title="Clear the selection (Esc)">Clear</button></span>
       <span id="counts"></span>
     </footer>
     <section id="timeline" aria-label="Timeline">
