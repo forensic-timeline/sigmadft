@@ -422,3 +422,15 @@ button.mini { padding: 0 7px; font-size: 11.5px; line-height: 17px; }
 .path-end-name.empty { color: var(--ink-faint); }
 .path-pick { display: flex; gap: 6px; margin: 6px 0 2px; }
 .step-status.error { color: var(--error, #c0392b); }
+
+/* Community detection: options of the step, clickable legend rows */
+.opt-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; margin: 6px 0; font-size: 12px; }
+.opt-grid label { color: var(--ink-soft); }
+.opt-grid select, .opt-grid input { width: 100%; box-sizing: border-box; }
+#color-legend-list li[data-node] { cursor: pointer; }
+#color-legend-list li[data-node]:hover { color: var(--ink); text-decoration: underline; }
+
+/* Color by: label above, three equal buttons across the panel width */
+.graph-row { flex-direction: column; align-items: stretch; gap: 4px; }
+.graph-row .seg { display: flex; width: 100%; }
+.graph-row .seg button { flex: 1 1 0; min-width: 0; padding-left: 4px; padding-right: 4px; font-size: 12px; }

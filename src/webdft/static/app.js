@@ -200,8 +200,11 @@ function pointColors() {
   const s = state.s, colors = new Float32Array(s.n * 4);
   const byLabel = s.meta.labels.map((l) => rgba(labelColor(l)));
   const anomaly = rgba(T.palette[7]), other = rgba(T.other, 0.55);
+  const palette = T.palette.map((c) => rgba(c)), outOfRun = rgba(T.other, 0.2);
+  const community = state.colorMode === "community" && commResult();
   for (let i = 0; i < s.n; i++) {
-    const c = state.colorMode === "anomaly" ? (s.nodeFlags[i] & FLAG.anomaly ? anomaly : other) : byLabel[s.nodeLabel[i]];
+    const c = community ? communityColor(i, palette, other, outOfRun)
+      : state.colorMode === "anomaly" ? (s.nodeFlags[i] & FLAG.anomaly ? anomaly : other) : byLabel[s.nodeLabel[i]];
     colors.set(c, i * 4);
   }
   return colors;
@@ -286,11 +289,13 @@ function bindCasePicker() {
 // ---------------------------------------------------------------- open a case
 
 function setColorMode(mode) {
+  if (mode === "community" && !commResult()) mode = "label";
   state.colorMode = mode;
   renderChips();
   renderColorLegend();
   document.querySelectorAll("[data-color]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.color === mode)));
   $("btn-anomaly-color").setAttribute("aria-pressed", String(mode === "anomaly"));
+  $("btn-community-color").setAttribute("aria-pressed", String(mode === "community"));
   if (!state.graph) return;
   state.graph.setPointColors(pointColors());
   state.graph.render();
@@ -561,7 +566,9 @@ function renderColorLegend() {
   if (!s) { el.hidden = true; return; }
   const vis = state.visible, open = localStorage.getItem("webdft.legendOpen") !== "0";
   let rows, n = 0;
-  if (state.colorMode === "anomaly") {
+  if (state.colorMode === "community" && commResult()) {
+    ({ rows, n } = communityLegend());
+  } else if (state.colorMode === "anomaly") {
     let a = 0;
     for (let i = 0; i < s.n; i++) {
       if (vis && !vis[i]) continue;
@@ -576,9 +583,9 @@ function renderColorLegend() {
     n = rows.reduce((t, r) => t + r[2], 0);
   }
   $("color-legend-total").textContent = `${fmt(n)} nodes`;
-  $("btn-legend").title = `${state.colorMode === "anomaly" ? "Anomaly" : "Label"} colors: show or hide the legend`;
-  $("color-legend-list").innerHTML = rows.map(([name, color, c]) =>
-    `<li><span class="sw" style="background:${color}"></span><span title="${esc(name)}">${esc(name)}</span>` +
+  $("btn-legend").title = `${state.colorMode === "anomaly" ? "Anomaly" : state.colorMode === "community" ? "Community" : "Label"} colors: show or hide the legend`;
+  $("color-legend-list").innerHTML = rows.map(([name, color, c, node]) =>
+    `<li${node >= 0 ? ` data-node="${node}" title="Select the hub: ${esc(name)}"` : ""}><span class="sw" style="background:${color}"></span><span title="${esc(name)}">${esc(name)}</span>` +
     `<span class="n">${fmt(c)}</span></li>`).join("");
   $("color-legend-list").hidden = !open;
   $("btn-legend").setAttribute("aria-expanded", String(open));
@@ -1100,6 +1107,7 @@ function renderAnalysis(error = "") {
   renderReconstruct(detected, busy);
   renderProfileStep();
   renderCentStep();
+  renderCommunityStep();
   renderPathStep();
 }
 
@@ -1276,6 +1284,7 @@ async function runDetect() {
 // ---- "?" help of each analysis: shown on hover / focus, kept open by a click
 const ANALYSIS_HELP = {
   detect: ["Anomaly detection", "Analysis to detect anomalous events."],
+  community: ["Community detection", "Analysis to find groups of nodes that are closely connected to each other."],
   path: ["Event path", "Analysis of the shortest paths that connect two nodes through events."],
   centrality: ["Centrality ranking", "Analysis to rank the most important nodes by their position in the graph."],
   profile: ["Actor profile", "Analysis of what each IP address and user did in the case."],
@@ -1474,6 +1483,7 @@ function timelineChanged() {
   state.tl.order = null;
   cent.rows = null;
   renderTimelineCount();
+  if (comm.result && !$("step-community-body").hidden) renderCommunityStep();
   if (timelineOpen()) renderTimeline(true);
 }
 
@@ -2017,6 +2027,171 @@ async function downloadActors() {
   }
 }
 
+// ---------------------------------------------------------------- community detection
+// Analysis "Community detection" (graph2web: the Community color mode): groups of
+// nodes more linked to each other than to the rest, by Louvain or Leiden, on the
+// shown nodes and relationships (minus NEXT, FOLLOWED_BY, CONTAINS, FROM_FILE with
+// "Actor network only"), in a Web Worker (static/communities.js). Communities are
+// numbered by size (C1 = largest); the 8 largest get a color in "Color by:
+// Community", the others and the nodes left out of the run are gray. Legend: hub
+// (IP / user with the most relationships, else the node with the most), size.
+const COMM_COLORS = 8;
+const comm = {
+  result: null, busy: false, level: 0, error: "", worker: null, token: 0,
+  algo: localStorage.getItem("webdft.community") || "louvain",
+  resolution: Number(localStorage.getItem("webdft.communityRes")) || 1,
+  actorOnly: localStorage.getItem("webdft.communityActor") !== "0",
+};
+
+function commResult() {
+  const r = comm.result;
+  return r && state.s && r.db === state.db && r.built === state.s.meta.built_at ? r : null;
+}
+
+function commSignature() {
+  const s = state.s, vis = state.visible;
+  const on = s.meta.rel_types.map((t) => state.shownTypes.has(t) && !(comm.actorOnly && CENT_STRUCT.has(t)));
+  let nodes = 0, edges = 0;
+  for (let i = 0; i < s.n; i++) if (!vis || vis[i]) nodes++;
+  for (let e = 0; e < s.m; e++) if (on[s.type[e]] && (!vis || (vis[s.src[e]] && vis[s.dst[e]]))) edges++;
+  return `${nodes}|${edges}|${comm.actorOnly}|${[...state.shownTypes].sort().join(",")}`;
+}
+
+function runCommunities() {
+  const s = state.s;
+  if (!s) return;
+  const vis = state.visible;
+  const on = s.meta.rel_types.map((t) => state.shownTypes.has(t) && !(comm.actorOnly && CENT_STRUCT.has(t)));
+  const pos = new Int32Array(s.n).fill(-1), idx = [];
+  for (let i = 0; i < s.n; i++) if (!vis || vis[i]) { pos[i] = idx.length; idx.push(i); }
+  let m = 0;
+  for (let e = 0; e < s.m; e++) if (on[s.type[e]] && pos[s.src[e]] >= 0 && pos[s.dst[e]] >= 0) m++;
+  const src = new Uint32Array(m), dst = new Uint32Array(m);
+  for (let e = 0, k = 0; e < s.m; e++) {
+    if (!on[s.type[e]] || pos[s.src[e]] < 0 || pos[s.dst[e]] < 0) continue;
+    src[k] = pos[s.src[e]]; dst[k] = pos[s.dst[e]]; k++;
+  }
+  if (comm.worker && comm.busy) { comm.worker.terminate(); comm.worker = null; }
+  if (!comm.worker) comm.worker = new Worker("static/communities.js");
+  const token = ++comm.token, db = state.db, built = s.meta.built_at, signature = commSignature();
+  const algo = comm.algo, resolution = comm.resolution, actorOnly = comm.actorOnly, t0 = performance.now();
+  comm.busy = true;
+  comm.level = 0;
+  comm.error = "";
+  renderCommunityStep();
+  comm.worker.onmessage = async (e) => {
+    const d = e.data;
+    if (d.token !== token) return;
+    if (d.level != null) { comm.level = d.level; renderCommunityStep(); return; }
+    if (d.error) { comm.busy = false; comm.error = `Community detection failed: ${d.error}`; setStatus(comm.error, true); renderCommunityStep(); return; }
+    if (state.db !== db) { comm.busy = false; return; }
+    const r = d.result;
+    // number the communities by size (C1 = largest), per node of the structure
+    const size = new Uint32Array(r.count);
+    for (const c of r.memb) size[c]++;
+    const order = Array.from({ length: r.count }, (_, c) => c).sort((a, b) => size[b] - size[a] || a - b);
+    const rank = new Int32Array(r.count);
+    order.forEach((c, k) => { rank[c] = k; });
+    const memb = new Int32Array(s.n).fill(-1);
+    for (let k = 0; k < idx.length; k++) memb[idx[k]] = rank[r.memb[k]];
+    // hub of each colored community: IP / user with the most relationships, else any node
+    const actorLab = new Set(["IPAddress", "User"].map((l) => s.meta.labels.indexOf(l)));
+    const hubs = new Int32Array(Math.min(COMM_COLORS, r.count)).fill(-1), hubActor = new Uint8Array(hubs.length);
+    for (let i = 0; i < s.n; i++) {
+      const c = memb[i];
+      if (c < 0 || c >= hubs.length) continue;
+      const actor = actorLab.has(s.nodeLabel[i]) ? 1 : 0, h = hubs[c];
+      if (h < 0 || actor > hubActor[c] || (actor === hubActor[c] && degree(i) > degree(h))) { hubs[c] = i; hubActor[c] = actor; }
+    }
+    await fetchProps([...hubs].filter((i) => i >= 0)).catch(() => {});
+    comm.result = { db, built, signature, algo, resolution, actorOnly, memb, count: r.count, modularity: r.modularity,
+                    nodes: r.nodes, relationships: r.relationships, sizes: order.map((c) => size[c]), hubs,
+                    ms: Math.round(performance.now() - t0) };
+    comm.busy = false;
+    setStatus(`Community detection (${algoName(algo)}): ${fmt(r.count)} communities, modularity ${r.modularity.toFixed(3)}, ${secs(comm.result.ms)}.`);
+    renderCommunityStep();
+    setColorMode("community");
+  };
+  comm.worker.postMessage({ n: idx.length, src, dst, algo, resolution, token }, [src.buffer, dst.buffer]);
+}
+
+const algoName = (a) => (a === "leiden" ? "Leiden" : "Louvain");
+
+function renderCommunityStep() {
+  const r = commResult();
+  $("step-community").classList.toggle("done", !!r);
+  $("community-algo").value = comm.algo;
+  $("community-res").value = String(comm.resolution);
+  $("opt-community-actor").checked = comm.actorOnly;
+  $("btn-community").disabled = !state.s || comm.busy;
+  $("btn-community").textContent = comm.busy ? "Running…" : r ? "Run again" : "Run";
+  $("btn-community-color").disabled = !r;
+  $("btn-community-color").setAttribute("aria-pressed", String(state.colorMode === "community"));
+  const seg = document.querySelector('[data-color="community"]');
+  if (seg) seg.disabled = !r;
+  const stale = r && !comm.busy && r.signature !== commSignature();
+  const status = $("community-status");
+  status.classList.toggle("error", !!comm.error);
+  status.textContent = comm.busy ? `Running ${algoName(comm.algo)}…${comm.level ? ` level ${comm.level}` : ""}`
+    : comm.error ? comm.error
+    : r ? `${fmt(r.count)} communities (${algoName(r.algo)}, resolution ${r.resolution}), modularity ${r.modularity.toFixed(3)}, ` +
+          `${fmt(r.nodes)} nodes, ${fmt(r.relationships)} relationships, ${secs(r.ms)}.${stale ? " The shown graph changed: Run again." : ""}`
+    : "Groups of nodes that are more linked to each other than to the rest of the shown graph.";
+}
+
+// Color of node i in the community mode
+function communityColor(i, palette, other, out) {
+  const r = commResult(), c = r ? r.memb[i] : -1;
+  return c >= 0 && c < COMM_COLORS ? palette[c] : c >= 0 ? other : out;
+}
+
+// Legend rows of the community mode: C1.. (hub), other communities, not in the run
+function communityLegend() {
+  const s = state.s, r = commResult(), vis = state.visible;
+  if (!r) return { rows: [], n: 0 };
+  const shown = new Uint32Array(COMM_COLORS);
+  let others = 0, out = 0, n = 0;
+  for (let i = 0; i < s.n; i++) {
+    if (vis && !vis[i]) continue;
+    n++;
+    const c = r.memb[i];
+    if (c < 0) out++; else if (c < COMM_COLORS) shown[c]++; else others++;
+  }
+  const rows = [];
+  for (let c = 0; c < r.hubs.length; c++) {
+    if (!shown[c]) continue;
+    const h = r.hubs[c];
+    rows.push([`C${c + 1} · ${h >= 0 ? caption(h) : ""}`, T.palette[c], shown[c], h]);
+  }
+  if (others) rows.push([`Other communities (${fmt(r.count - COMM_COLORS)})`, T.other, others, -1]);
+  if (out) rows.push(["Not in the last run", `${T.other}55`, out, -1]);
+  return { rows, n };
+}
+
+function bindCommunity() {
+  $("community-algo").addEventListener("change", (e) => { comm.algo = e.target.value; localStorage.setItem("webdft.community", comm.algo); });
+  $("community-res").addEventListener("change", (e) => {
+    const v = Math.min(3, Math.max(0.1, Number(e.target.value) || 1));
+    comm.resolution = Math.round(v * 10) / 10;
+    localStorage.setItem("webdft.communityRes", String(comm.resolution));
+    renderCommunityStep();
+  });
+  $("opt-community-actor").addEventListener("change", (e) => {
+    comm.actorOnly = e.target.checked;
+    localStorage.setItem("webdft.communityActor", comm.actorOnly ? "1" : "0");
+    renderCommunityStep();
+  });
+  $("btn-community").addEventListener("click", runCommunities);
+  $("btn-community-color").addEventListener("click", () => {
+    setColorMode(state.colorMode === "community" ? "label" : "community");
+    renderCommunityStep();
+  });
+  $("color-legend-list").addEventListener("click", (e) => {
+    const li = e.target.closest("li[data-node]");
+    if (li) select(Number(li.dataset.node), true);
+  });
+}
+
 // ---------------------------------------------------------------- event path
 // Analysis "Event path" (graph2web: Attack path): every shortest path between a
 // start and an end node in the shown graph, read as undirected (an IP REQUESTs an
@@ -2045,6 +2220,15 @@ function filterVisible() {
 async function setPathEnd(which, i = state.selected) {
   const p = pathState();
   if (i == null || !state.s) return;
+  if (p[which] && p[which].i === i) {        // the same node again: unset this end
+    p[which] = null;
+    p.result = null;
+    p.error = "";
+    setStatus(`Event path ${which} cleared`);
+    renderPathStep();
+    if (state.selected === i) renderPathPick(i);
+    return;
+  }
   await fetchProps([i]);
   p[which] = { i, name: caption(i), label: nodeLabel(i) };
   p.result = null;
@@ -2174,8 +2358,11 @@ function renderPathPick(i) {
   if (!box) return;
   const p = pathState();
   box.innerHTML = ["start", "end"].map((w) =>
-    `<button type="button" data-path-end="${w}" title="Use this node as the ${w} of the event path (Analysis, Event path)">` +
-    `Path ${w}${p[w] && p[w].i === i ? " ✓" : ""}</button>`).join("");
+    {
+      const on = !!(p[w] && p[w].i === i);
+      return `<button type="button" data-path-end="${w}" aria-pressed="${on}" title="${on ? `Click again to clear the ${w} of the event path`
+        : `Use this node as the ${w} of the event path (Analysis, Event path)`}">Path ${w}${on ? " ✓" : ""}</button>`;
+    }).join("");
 }
 
 function bindPath() {
@@ -3081,6 +3268,7 @@ function bind() {
   bindSelection();
   bindCentrality();
   bindPath();
+  bindCommunity();
   $("types").addEventListener("change", (e) => {
     const box = e.target.closest("input");
     if (!box || !state.s) return;

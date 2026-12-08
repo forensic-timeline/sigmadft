@@ -184,6 +184,32 @@
             </div>
           </div>
         </section>
+        <section class="step" id="step-community">
+          <div class="step-head">
+            <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-community-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="5" r="2.25"/><circle cx="11.5" cy="5" r="2.25"/><circle cx="8" cy="11.5" r="2.25"/></svg><span class="step-name">Community detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="community" aria-label="What is Community detection?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-community-body" class="step-body" hidden>
+            <p id="community-status" class="step-status"></p>
+            <div class="opt-grid">
+              <label for="community-algo">Algorithm</label>
+              <select id="community-algo">
+                <option value="louvain">Louvain</option>
+                <option value="leiden">Leiden</option>
+              </select>
+              <label for="community-res" title="Higher = more, smaller communities; lower = fewer, larger ones">Resolution</label>
+              <input id="community-res" type="number" min="0.1" max="3" step="0.1" value="1">
+            </div>
+            <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which link almost everything"><input id="opt-community-actor" type="checkbox" checked> Actor network only</label>
+            <div class="step-row">
+              <button id="btn-community" type="button" class="primary" title="Find the communities of the shown nodes and relationships, then color the graph by community">Run</button>
+              <button id="btn-community-color" type="button" class="icon-btn" aria-pressed="false" aria-label="Color nodes by community"
+                      title="Color nodes by community" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
+            </div>
+          </div>
+        </section>
         <section class="step" id="step-path">
           <div class="step-head">
             <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-path-body">
@@ -218,6 +244,7 @@
         <span class="seg" role="group" aria-labelledby="color-by-label">
           <button type="button" data-color="label" aria-pressed="true" title="One color per node label">Label</button>
           <button type="button" data-color="anomaly" aria-pressed="false" title="Red = anomaly (rule level low and up, or no level), gray = not anomaly">Anomaly</button>
+          <button type="button" data-color="community" aria-pressed="false" title="One color per community (the 8 largest); run Analysis > Community detection first" disabled>Community</button>
         </span></div>
       </div>
     </section>
