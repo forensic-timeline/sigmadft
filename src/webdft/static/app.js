@@ -3621,7 +3621,21 @@ async function exportGraphFile() {
 }
 
 // PNG: the cosmos.gl canvas as drawn, plus the node labels, the color legend and a caption
+// PNG of the shown graph: the fitted scene drawn again on a 2D canvas (no element
+// limit: a bitmap stays the same size), at PNG_FIT_SCALE times the graph area
+const PNG_FIT_SCALE = 2;
+
+async function exportPngFit() {
+  const scene = await vectorScene("fit", false);
+  const blob = await GraphImage.png(scene, PNG_FIT_SCALE);
+  const name = `graph_${state.db.replace(/^sigmadft-/, "")}.png`;
+  saveBlob(blob, name);
+  setStatus(`Saved ${name} (${Math.round(scene.width * PNG_FIT_SCALE)} × ${Math.round(scene.height * PNG_FIT_SCALE)} px, ` +
+            `${fmt(scene.nodes.length)} nodes, ${fmt(scene.edges.length)} relationships).`);
+}
+
 async function exportPng() {
+  if (xg.area === "fit") { await exportPngFit(); return; }
   const canvas = $("graph").querySelector("canvas");
   if (!canvas) throw new Error("no graph drawn");
   const box = canvas.getBoundingClientRect(), k = canvas.width / box.width;
@@ -3796,9 +3810,9 @@ function vectorLegend(nodes, panel) {
   return items.length ? { title, items, panel } : null;
 }
 
-async function vectorScene(area) {
+async function vectorScene(area, limited = true) {
   const s = state.s, g = state.graph, L = vectorLayout(area);
-  if (L.count > xg.limit) throw new Error(`${fmt(L.count)} elements, more than the limit of ${fmt(xg.limit)}`);
+  if (limited && L.count > xg.limit) throw new Error(`${fmt(L.count)} elements, more than the limit of ${fmt(xg.limit)}`);
   const font = getComputedStyle(document.body).fontFamily, bg = hexToRgb(T.canvas), ink = cssVar("--ink");
   const panel = { fill: cssVar("--raised"), line: cssVar("--line"), ink, soft: cssVar("--ink-soft") };
   const legend = xg.legend ? vectorLegend(L.nodes, panel) : null;
@@ -3911,7 +3925,8 @@ function renderGraphExport() {
   $("xg-attrs").checked = xg.attrs;
   $("xg-legend").checked = xg.legend;
   $("xg-caption").checked = xg.caption;
-  $("xg-area-row").hidden = $("xg-limit-row").hidden = !vector;
+  $("xg-area-row").hidden = !image;
+  $("xg-limit-row").hidden = !vector;
   for (const b of document.querySelectorAll("[data-xg-area]")) b.setAttribute("aria-pressed", String(b.dataset.xgArea === xg.area));
   if (document.activeElement !== $("xg-limit")) $("xg-limit").value = xg.limit;
   $("xg-sub").classList.remove("warn");
@@ -3930,7 +3945,10 @@ function renderGraphExport() {
   const c = xg.scope === "whole" ? whole : shown;
   const canvas = $("graph").querySelector("canvas");
   $("xg-sub").textContent = image
-    ? `What the graph area shows now (zoom, rotation, labels), at screen resolution${canvas ? ` (${canvas.width} × ${canvas.height} px)` : ""}.`
+    ? (xg.area === "fit"
+      ? `Every shown node, fitted into the picture and drawn again${canvas ? ` (${Math.round(canvas.clientWidth * PNG_FIT_SCALE)} × ${Math.round(canvas.clientHeight * PNG_FIT_SCALE)} px)` : ""}` +
+        (shown.n > 100000 ? `; ${fmt(shown.n)} nodes take a few seconds.` : ".")
+      : `What the graph area shows now (zoom, rotation, labels), at screen resolution${canvas ? ` (${canvas.width} × ${canvas.height} px)` : ""}.`)
     : `${fmt(c.n)} nodes and ${fmt(c.m)} relationships with every Neo4j property` +
       (xg.scope === "whole" ? ", filters ignored (shown = passes the filters)" : ", as filtered") +
       (xg.format === "gexf" ? "; start times for the Gephi timeline" : "") +
@@ -3953,6 +3971,13 @@ async function downloadGraph() {
   const btn = $("btn-xg-download");
   btn.disabled = true;
   btn.textContent = "Preparing…";
+  // drawing a big picture blocks the page for seconds: say so before it starts
+  const slow = (xg.format === "png" && xg.area === "fit") && shownCount() > LARGE_NODES;
+  if (slow) {
+    $("graph-export-dialog").close();
+    showLoader(`Drawing the picture of ${fmt(shownCount())} nodes…`);
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)));
+  }
   try {
     if (xg.format === "png") await exportPng();
     else if (xg.format === "svg" || xg.format === "pdf") await exportVector();
@@ -3964,6 +3989,10 @@ async function downloadGraph() {
   } finally {
     btn.disabled = false;
     btn.textContent = "Download";
+    if (slow) {
+      hideLoader();
+      if ($("xg-result").textContent) $("graph-export-dialog").showModal();   // show the error
+    }
   }
 }
 
