@@ -27,8 +27,8 @@
 html, body { height: 100%; margin: 0; }
 body {
   background: var(--canvas); color: var(--ink);
-  display: grid; grid-template-columns: 260px 1fr auto; grid-template-rows: auto auto 1fr auto;
-  grid-template-areas: "top top top" "filters filters filters" "side stage inspector" "status status status";
+  display: grid; grid-template-columns: 260px 1fr auto; grid-template-rows: auto auto 1fr;
+  grid-template-areas: "top top top" "filters filters filters" "side stage inspector";
 }
 .muted { color: var(--ink-faint); }
 .hint { color: var(--ink-soft); margin: 0 0 6px; }
@@ -150,9 +150,9 @@ body.no-sidebar #sidebar { display: none; }
 #color-legend-list li span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-#graph { position: absolute; inset: 0; }
+#graph { position: absolute; inset: 0 0 var(--status-h) 0; }
 /* node labels over the canvas (renderLabels); below the tooltip, legend and controls */
-#labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+#labels { position: absolute; inset: 0 0 var(--status-h) 0; pointer-events: none; overflow: hidden; z-index: 1; }
 .nlabel { position: absolute; left: 0; top: 0; height: 16px; line-height: 16px; font-size: 12px; white-space: nowrap;
   color: var(--ink); text-shadow: 0 0 2px var(--canvas), 0 0 3px var(--canvas), 0 0 4px var(--canvas); will-change: transform; }
 .nlabel.sel { font-weight: 700; }
@@ -162,19 +162,19 @@ body.no-sidebar #sidebar { display: none; }
   padding: 4px 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
 #tooltip .lab { color: var(--ink-faint); font-size: 12px; }
 #tooltip .cap { font-weight: 600; overflow-wrap: anywhere; }
-#zoom-controls { position: absolute; z-index: 3; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
+#zoom-controls { position: absolute; z-index: 3; right: 12px; bottom: calc(var(--status-h) + 12px); display: flex; flex-direction: column; gap: 4px; }
 #btn-rotate.rotated { color: var(--ink); }
 #btn-rotate svg { transition: transform .12s; }
 @media (prefers-reduced-motion: reduce) { #btn-rotate svg { transition: none; } }
 /* rotation slider, left of the zoom buttons, level with the rotate button (as graph2web) */
-#rotate-panel { position: absolute; z-index: 4; right: 52px; bottom: 10px; display: flex; align-items: center; gap: 8px;
+#rotate-panel { position: absolute; z-index: 4; right: 52px; bottom: calc(var(--status-h) + 10px); display: flex; align-items: center; gap: 8px;
   padding: 4px 6px 4px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .12); font-size: 12px; }
 #rotate-panel label { color: var(--ink-soft); }
 #rotate-angle { width: 180px; accent-color: var(--ink); }
 #rotate-angle-val { min-width: 4.5ch; text-align: right; font-variant-numeric: tabular-nums; }
 #btn-rotate-reset { padding: 2px 8px; font-size: 12px; }
-#loader { position: absolute; z-index: 4; left: 50%; bottom: 24px; transform: translateX(-50%); min-width: 300px;
+#loader { position: absolute; z-index: 4; left: 50%; bottom: calc(var(--status-h) + 24px); transform: translateX(-50%); min-width: 300px;
   background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
 #loader .bar { height: 3px; background: var(--line); margin-top: 8px; border-radius: 2px; overflow: hidden; }
@@ -209,8 +209,14 @@ table.props { width: 100%; border-collapse: collapse; margin-top: 4px; font-size
 table.props td { border-top: 1px solid var(--line); padding: 3px 4px; vertical-align: top; overflow-wrap: anywhere; }
 table.props td:first-child { color: var(--ink-faint); width: 38%; }
 
-#statusbar { grid-area: status; display: flex; justify-content: space-between; gap: 12px; padding: 4px 12px;
-  background: var(--panel); border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 12px; }
+/* status bar at the bottom of the graph area (#stage), as graph2web; the graph
+   and the bottom controls sit above it (--status-h) */
+#stage { --status-h: 25px; }
+#statusbar { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: var(--status-h); box-sizing: border-box;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 12px;
+  background: var(--panel); border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 12px; white-space: nowrap; }
+#status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#counts { flex: none; }
 #status.error { color: var(--danger); }
 #counts { font-variant-numeric: tabular-nums; }
 
@@ -241,6 +247,16 @@ dialog h2 { margin: 0 0 10px; font-size: 16px; }
 .setting-item .menu-item { width: 100%; margin: 0; padding: 7px 8px; }
 .menu-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .menu-sub { color: var(--ink-faint); font-size: 12px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#new-case-dialog { width: min(480px, calc(100vw - 32px)); }
+#new-case-form > label:not(.check) { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px;
+  color: var(--ink-soft); font-size: 12px; }
+#new-case-form input[type="text"], #new-case-form input[type="file"] { font: inherit; font-size: 14px; padding: 5px 8px;
+  border: 1px solid var(--line); border-radius: 4px; background: var(--raised); color: var(--ink); }
+#new-case-form input[aria-invalid="true"] { border-color: var(--danger); }
+#new-case-form code, .hint code { font-family: var(--mono, monospace); }
+#new-case-form .check { display: flex; gap: 6px; align-items: center; font-size: 13px; margin: 4px 0 6px; }
+.hint { color: var(--ink-soft); font-size: 12px; margin: 0 0 12px; line-height: 1.45; }
+.nc-target { min-height: 1.3em; margin: -4px 0 8px; font-size: 12px; color: var(--ink-soft); overflow-wrap: anywhere; }
 #db-form label { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; color: var(--ink-soft); font-size: 12px; }
 #db-form input { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--raised); color: var(--ink); }
@@ -249,3 +265,7 @@ dialog h2 { margin: 0 0 10px; font-size: 16px; }
 .db-result.ok { color: var(--ink); }
 .db-result.error { color: var(--danger); }
 #types li:has(input) { grid-template-columns: 14px 1fr auto; }
+
+/* New case: overwrite an existing case (shown when the name is taken) */
+.nc-overwrite { color: var(--danger) !important; }
+.nc-overwrite[hidden] { display: none !important; }

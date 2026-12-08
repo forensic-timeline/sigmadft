@@ -1365,6 +1365,7 @@ function bind() {
     b.addEventListener("click", () => applyTheme(b.dataset.themeChoice));
   });
   bindSettings();
+  bindNewCase();
   $("types").addEventListener("change", (e) => {
     const box = e.target.closest("input");
     if (!box || !state.s) return;
@@ -1487,6 +1488,153 @@ function bindSettings() {
   for (const id of ["settings-dialog", "db-dialog"]) {   // click on the backdrop closes
     $(id).addEventListener("click", (e) => { if (e.target === $(id)) $(id).close(); });
   }
+}
+
+// ---------------------------------------------------------------- new case
+// Choose a case > New case…: the CSV is sent as the raw request body (progress
+// shown), the server creates sigmadft-<slug> and imports the graph in a job
+// (graph2web's case pipeline), then the new case opens. Analysis (detection,
+// reconstruction) stays in graph2web.
+
+const PLASO_HEADER = "datetime,timestamp_desc,source,source_long,message,parser,display_name,tag";
+
+// Same rule as graph2web/cases.py case_slug (file name and database name)
+function caseSlug(name) {
+  return name.trim().replace(/\.csv$/i, "").toLowerCase().replace(/[^a-z0-9.]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "").replace(/-{2,}/g, "-").slice(0, 54).replace(/[-.]+$/, "");
+}
+const megabytes = (n) => `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
+
+function ncResult(text, kind = "") {
+  $("nc-result").textContent = text;
+  $("nc-result").className = `db-result ${kind}`;
+}
+
+// Show "Overwrite" when the name is already a case (or the server said so)
+function ncTaken(slug, known = false) {
+  const taken = known || !!(slug && state.cases && state.cases.some((c) => c.db === `sigmadft-${slug}`));
+  $("nc-overwrite-row").hidden = !taken;
+  if (!taken) $("nc-overwrite").checked = false;
+  return taken;
+}
+
+function ncTarget() {
+  const slug = caseSlug($("nc-name").value);
+  ncTaken(slug);
+  $("nc-target").innerHTML = slug
+    ? `Database <strong>sigmadft-${esc(slug)}</strong>` : "";
+  return slug;
+}
+
+function ncBusy(busy) {
+  ["nc-file", "nc-name", "nc-decode", "nc-overwrite", "btn-nc-submit"].forEach((id) => { $(id).disabled = busy; });
+}
+
+function openNewCase() {
+  $("case-dialog").close();
+  $("new-case-form").reset();
+  ["nc-file", "nc-name"].forEach((id) => $(id).removeAttribute("aria-invalid"));
+  ncTarget();
+  ncResult("");
+  ncBusy(false);
+  $("new-case-dialog").showModal();
+  $("nc-file").focus();
+}
+
+function uploadCase(file, name, decode, overwrite = false) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `api/cases?name=${encodeURIComponent(name)}&decode=${decode}&overwrite=${overwrite}`);
+    xhr.setRequestHeader("Content-Type", "text/csv");
+    xhr.upload.onprogress = (e) => {
+      const text = `Uploading ${megabytes(e.loaded)}${e.lengthComputable ? ` of ${megabytes(e.total)}` : ""}…`;
+      ncResult(text);
+      showLoader(text, e.lengthComputable ? e.loaded / e.total : null);
+    };
+    xhr.onload = () => {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body);
+      else reject(Object.assign(new Error((body && body.detail) || xhr.statusText || `HTTP ${xhr.status}`), { status: xhr.status }));
+    };
+    xhr.onerror = () => reject(new Error("Upload failed: the server could not be reached."));
+    xhr.send(file);
+  });
+}
+
+// Poll the import job until it ends; the loader shows its step
+async function followJob(job) {
+  const t0 = performance.now();
+  for (;;) {
+    if (job.status === "done") return job;
+    if (job.status === "error") throw new Error(job.error || "Import failed");
+    const n = job.steps.length;
+    showLoader(`${job.text} (${secs(performance.now() - t0)})`, n ? (job.step + (job.progress || 0)) / n : null);
+    await new Promise((r) => setTimeout(r, 700));
+    const res = await fetch(`api/jobs/${job.id}`);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    job = body;
+  }
+}
+
+async function submitNewCase() {
+  const file = $("nc-file").files[0];
+  const slug = ncTarget();
+  $("nc-file").setAttribute("aria-invalid", String(!file));
+  $("nc-name").setAttribute("aria-invalid", String(!slug));
+  if (!file) { ncResult("Choose a timeline CSV file.", "error"); return; }
+  if (!slug) { ncResult("Give the case a name with at least one letter or digit.", "error"); return; }
+  const overwrite = ncTaken(slug) && $("nc-overwrite").checked;
+  if (ncTaken(slug) && !overwrite) {
+    $("nc-name").setAttribute("aria-invalid", "true");
+    ncResult(`Case 'sigmadft-${slug}' already exists. Choose another name, or tick Overwrite.`, "error");
+    return;
+  }
+  // Check the header before sending a large file
+  const head = (await file.slice(0, 4096).text()).replace(/^\uFEFF/, "").split(/\r?\n/)[0].trim();
+  if (head !== PLASO_HEADER) {
+    $("nc-file").setAttribute("aria-invalid", "true");
+    ncResult(`Not a Plaso timeline CSV. The first line must be: ${PLASO_HEADER}`, "error");
+    return;
+  }
+  ncBusy(true);
+  let res;
+  try {
+    res = await uploadCase(file, $("nc-name").value, $("nc-decode").checked, overwrite);
+  } catch (e) {
+    hideLoader();
+    ncBusy(false);
+    if (e.status === 409 && /already exists/.test(e.message)) ncTaken(slug, true);
+    ncResult(e.message.replace("or overwrite it.", "or tick Overwrite."), "error");
+    return;
+  }
+  $("new-case-dialog").close();
+  try {
+    const job = await followJob(res.job);
+    hideLoader();
+    await openCase(res.db);
+    setStatus(`${res.db}: ${(job.result && job.result.summary) || "imported"} as a new case. ` +
+              "Anomaly detection and event reconstruction run from Analysis in graph2web.");
+  } catch (e) {
+    hideLoader();
+    setStatus(`New case ${res.db}: ${e.message}`, true);
+  }
+}
+
+function bindNewCase() {
+  $("btn-new-case").addEventListener("click", openNewCase);
+  $("nc-file").addEventListener("change", () => {
+    const file = $("nc-file").files[0];
+    $("nc-file").removeAttribute("aria-invalid");
+    if (file && !$("nc-name").value) $("nc-name").value = caseSlug(file.name);
+    ncTarget();
+    ncResult(file ? `${file.name}, ${megabytes(file.size)}` : "");
+  });
+  $("nc-name").addEventListener("input", () => { $("nc-name").removeAttribute("aria-invalid"); ncTarget(); });
+  $("new-case-form").addEventListener("submit", (e) => { e.preventDefault(); submitNewCase(); });
+  $("btn-nc-cancel").addEventListener("click", () => { $("new-case-dialog").close(); openCasePicker(); });
+  $("new-case-dialog").addEventListener("click", (e) => { if (e.target === $("new-case-dialog")) $("new-case-dialog").close(); });
 }
 
 const LOCKED_CASE = new URLSearchParams(location.search).get("case");

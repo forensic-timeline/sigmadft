@@ -1,11 +1,13 @@
 # src/webdft/app.py
 
-"""webdft backend (stage 1: read only).
+"""webdft backend.
 
-Every Neo4j session is opened with READ access, and only databases named
-'sigmadft-*' are reachable (timeline2graphdft.config.check_database_name). The case
-pipeline (upload, detection, reconstruction, delete) stays in graph2web for
-now: its jobs live in that server's memory, so webdft must not write.
+Browsing opens every Neo4j session with READ access, and only databases named
+'sigmadft-*' are reachable (timeline2graphdft.config.check_database_name). The
+only write is New case (upload + import, from this machine only), done by the
+case pipeline of graph2web (graph2web.cases: same code, same job registry when
+webdft runs inside graph2web). Detection, reconstruction and delete stay in
+graph2web for now.
 
 Data model: the browser gets the whole graph as the compact binary structure
 (structure.py: per node its main label and flags, per relationship its ends
@@ -28,6 +30,7 @@ from pydantic import BaseModel
 from timeline2graphdft import config
 import base64
 
+from graph2web.cases import Cases, CaseError, get_job
 from webdft import search, structure
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -211,6 +214,35 @@ def test_connection(req: ConnectionRequest, request: Request) -> Dict[str, Any]:
     drv, dbs = _try_connection(_candidate(req))
     drv.close()
     return {"ok": True, "databases": dbs}
+
+
+# ---------------------------------------------------------------- New case (upload + import)
+
+_cases = Cases(lambda: connection(), lambda: driver())
+
+
+@app.post("/api/cases")
+async def create_case(request: Request, name: str = Query(...), decode: bool = Query(True),
+                      overwrite: bool = Query(False)) -> Dict[str, Any]:
+    """New case from a Plaso CSV sent as the raw request body: saved as
+    dataset/uploads/<name>.csv, database sigmadft-<name> created, import job
+    started (graph only; analysis runs in graph2web). Returns {db, job}."""
+    _local_only(request)
+    try:
+        job = await _cases.upload(name, decode, request.stream(), overwrite)
+    except CaseError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except (DriverError, Neo4jError) as e:
+        raise HTTPException(status_code=503, detail=f"Neo4j: {_error_text(e)}")
+    return {"db": job.db, "job": job.to_dict()}
+
+
+@app.get("/api/jobs/{job_id}")
+def job_status(job_id: str) -> Dict[str, Any]:
+    try:
+        return get_job(job_id).to_dict()
+    except CaseError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
 
 
 @app.post("/api/connection")

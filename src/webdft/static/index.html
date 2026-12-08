@@ -138,6 +138,10 @@
       <div id="loader-text"></div>
       <div class="bar"><div id="loader-bar"></div></div>
     </div>
+    <footer id="statusbar">
+      <span id="status">Choose a case to start.</span>
+      <span id="counts"></span>
+    </footer>
   </main>
 
   <aside id="inspector" hidden aria-labelledby="ins-title">
@@ -150,18 +154,34 @@
     <div id="ins-body"></div>
   </aside>
 
-  <footer id="statusbar">
-    <span id="status">Choose a case to start.</span>
-    <span id="counts"></span>
-  </footer>
-
   <dialog id="case-dialog" aria-labelledby="case-dialog-title">
     <form method="dialog">
       <h2 id="case-dialog-title">Choose a case</h2>
       <div id="case-list" class="case-list"></div>
       <div class="dialog-actions">
+        <button type="button" id="btn-new-case" title="Upload a Plaso timeline CSV as a new case">New case…</button>
+        <span class="spacer"></span>
         <button type="button" id="btn-case-cancel">Cancel</button>
         <button type="button" id="btn-case-open" class="primary" disabled>Open case</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="new-case-dialog" aria-labelledby="new-case-title">
+    <form id="new-case-form" novalidate>
+      <h2 id="new-case-title">New case</h2>
+      <p class="hint">Upload a Plaso timeline CSV (same columns as <code>sample.csv</code>). It is mapped to a graph;
+        anomaly detection and event reconstruction are run afterwards from <strong>Analysis</strong> in graph2web.</p>
+      <label>Timeline CSV<input id="nc-file" type="file" accept=".csv,text/csv" required></label>
+      <label>Case name<input id="nc-name" type="text" required autocomplete="off" spellcheck="false" placeholder="e.g. sample"></label>
+      <p id="nc-target" class="nc-target"></p>
+      <label class="check"><input id="nc-decode" type="checkbox" checked> Decode encoded payloads (base64, URL, hex…), as <code>sigmadft -d</code></label>
+      <label class="check nc-overwrite" id="nc-overwrite-row" hidden><input id="nc-overwrite" type="checkbox"> Overwrite the existing case (its graph and analysis are deleted)</label>
+      <p id="nc-result" class="db-result" role="status"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="btn-nc-cancel" type="button">Cancel</button>
+        <button id="btn-nc-submit" type="submit" class="primary">Upload and import</button>
       </div>
     </form>
   </dialog>
