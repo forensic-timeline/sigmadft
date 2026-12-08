@@ -1,13 +1,13 @@
 # src/graph2web/app.py
 
-"""graph2web backend: JSON API over the log2graph Neo4j databases.
+"""graph2web backend: JSON API over the timeline2graphdft Neo4j databases.
 
 Browsing (graph, stats, Cypher) opens every Neo4j session with READ access,
 so a query from the UI can never modify a database. Writing happens only in
 the case pipeline (cases.py: upload + import, anomaly detection, event
 reconstruction), whose endpoints accept requests from this machine only.
-Only databases named 'sigmadft-*' are reachable (same rule as log2graph,
-shared through log2graph.config).
+Only databases named 'sigmadft-*' are reachable (same rule as timeline2graphdft,
+shared through timeline2graphdft.config).
 """
 
 import json
@@ -26,7 +26,7 @@ from pydantic import BaseModel
 
 from graph2web.cases import RESULTS_DIR, CaseError, Cases, get_job
 from graph2web.sampling import sample_graph
-from log2graph import config
+from timeline2graphdft import config
 from sigmadft.pipeline import HLE_LEVELS, event_level
 from webdft import app as webdft_app
 
@@ -34,7 +34,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 MAX_CYPHER_ROWS = 5000
 
 _driver = None
-# Connection used by the web app. Starts from log2graph.config (env vars) and can be
+# Connection used by the web app. Starts from timeline2graphdft.config (env vars) and can be
 # changed from the Settings > Database dialog; changes last until the server restarts.
 _conn = {"uri": config.NEO4J_URI, "user": config.NEO4J_USER, "password": config.NEO4J_PASSWORD}
 
@@ -378,7 +378,7 @@ def cypher(req: CypherRequest) -> Dict[str, Any]:
 
 
 # ----------------------------------------------------------------------
-# Case pipeline: upload -> graph (log2graph) -> anomaly detection ->
+# Case pipeline: upload -> graph (timeline2graphdft) -> anomaly detection ->
 # event reconstruction -> export. Long steps run as background jobs.
 # ----------------------------------------------------------------------
 
@@ -403,7 +403,7 @@ def case_info(db: str = Query(...)) -> Dict[str, Any]:
 async def create_case(request: Request, name: str = Query(...), decode: bool = Query(True)) -> Dict[str, Any]:
     """New case from a Plaso CSV sent as the raw request body: the file is saved as
     dataset/uploads/<name>.csv, database sigmadft-<name> is created and the import
-    job (log2graph) starts. Returns {db, job}."""
+    job (timeline2graphdft) starts. Returns {db, job}."""
     _local_only(request)
     try:
         job = await cases.upload(name, decode, request.stream())

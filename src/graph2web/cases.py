@@ -4,7 +4,7 @@
 
 Each step runs as a background job (thread) and uses the same code as the
 command line tools:
-    import         log2graph (Extractor + GraphWriter), into a new database
+    import         timeline2graphdft (Extractor + GraphWriter), into a new database
     detect         sigmadft.pipeline: rules -> one event per matching log line
     reconstruct    sigmadft.pipeline: adjacent events with the same type -> HLE
 
@@ -30,10 +30,10 @@ from typing import Any, Callable, Dict, List, Optional
 
 from neo4j import READ_ACCESS
 
-from log2graph import cases, config
-from log2graph.cli import read_records
-from log2graph.extractor import Extractor
-from log2graph.writer import GraphWriter
+from timeline2graphdft import cases, config
+from timeline2graphdft.cli import read_records
+from timeline2graphdft.extractor import Extractor
+from timeline2graphdft.writer import GraphWriter
 from sigmadft import pipeline
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -225,7 +225,7 @@ class Cases:
     def _case(self, writer: GraphWriter) -> Dict[str, Any]:
         info = writer.get_case()
         if not info:
-            raise CaseError("This case has no metadata (:Case node). Import it again with log2graph "
+            raise CaseError("This case has no metadata (:Case node). Import it again with timeline2graphdft "
                             "or from New case.", 409)
         return info
 
@@ -489,7 +489,7 @@ class Cases:
 
     def _undetected_rows(self, db: str, event_ids: List[int], decode: bool) -> List[Dict[str, Any]]:
         """'-' rows (pipeline.undetected_rows) of the given lines, from their Event
-        nodes (log2graph keeps the CSV columns and decoded_payload), ordered like
+        nodes (timeline2graphdft keeps the CSV columns and decoded_payload), ordered like
         the output: by date (unparseable = 1970-01-01), then line id."""
         query = ("MATCH (e:Event) WHERE e.event_id IN $ids "
                  "RETURN e.event_id AS id, e.datetime AS dt, e.message AS message, "

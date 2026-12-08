@@ -2425,7 +2425,7 @@ async function loadGraph(db = state.db) {
     const skipped = Object.values(data.not_loaded || {});
     state.graphSize = { db: state.db, nodes: data.nodes.length, edges: data.edges.length,
       skippedNodes: skipped.reduce((n, x) => n + x.nodes, 0),
-      // a relationship between two left-out labels would be counted twice (none in log2graph graphs)
+      // a relationship between two left-out labels would be counted twice (none in timeline2graphdft graphs)
       skippedEdges: skipped.reduce((n, x) => n + x.relationships, 0) };
     renderCase();
     // A (re)loaded database starts without a time filter
@@ -2701,7 +2701,7 @@ function renderCase() {
     const missing = caseState.loaded && !caseState.error;
     err.hidden = !(missing || caseState.error);
     err.textContent = caseState.error || (missing
-      ? "This case has no analysis metadata yet. Import it again (New case, or log2graph) to analyse it here."
+      ? "This case has no analysis metadata yet. Import it again (New case, or timeline2graphdft) to analyse it here."
       : "");
   } else {
     err.hidden = !caseState.error;
@@ -3037,7 +3037,7 @@ const TL_WIDTHS = {
   kind: 70, scope: 250, start: 170, end: 170, duration: 120, events: 80, "rate/min": 90, "top actor": 220, note: 400,
 };
 // Actors tab: IP addresses and users shown in the graph, with the shown events they
-// performed (same actor rule as log2graph: IP via REQUEST / CONNECT, User via PERFORMED;
+// performed (same actor rule as timeline2graphdft: IP via REQUEST / CONNECT, User via PERFORMED;
 // a user reached by RUN_AS or RELATED_TO is a target, not an actor). Anomaly = event
 // detected by SigmaDFT, unrecognized = event of type "unrecognized".
 const ACTOR_FIELDS = ["actor", "anomaly activity", "unrecognized activity", "total activities"];
@@ -3325,11 +3325,13 @@ function actorProfile(id, hidden = nodeHidden, typeHidden = (t) => state.hiddenT
       if (t === ev && ACTOR_RELS[oa.nodeLabel] && ACTOR_RELS[oa.nodeLabel].has(xa.relType)) bump(prof.linked, actorName(oa));
       else if (oa.nodeLabel === "User" && (xa.relType === "RUN_AS" || xa.relType === "RELATED_TO")) bump(prof.targets, name);
       else if (oa.nodeLabel === "Page") bump(prof.pages, name);
-      else if (oa.nodeLabel === "UserAgent") bump(prof.userAgents, name);
-      else if (oa.nodeLabel === "Service") bump(prof.services, name);
-      else if (oa.nodeLabel === "LogFile") bump(prof.logFiles, name);
       else if (oa.nodeLabel === "HighLevelEvent") prof.hles.add(o);
     });
+    // user agent, service and log file are Event properties (timeline2graphdft makes no
+    // UserAgent/Service/LogFile nodes since 2026-12-08; older cases have both)
+    if (p.user_agent) bump(prof.userAgents, String(p.user_agent));
+    if (p.service) bump(prof.services, String(p.service));
+    if (p.log_file || p.display_name) bump(prof.logFiles, String(p.log_file || p.display_name));
   }
   return prof;
 }
