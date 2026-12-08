@@ -1,0 +1,15 @@
+# Other syslog files (syslog, messages, ...): service only.
+# Example message:
+#   [dbus-daemon  pid: 898] [system] Reloaded configuration
+
+log_type: syslog
+order: 30
+event_label: SystemEvent
+
+detect:
+  parser_equals: [text/syslog, text/syslog_traditional, systemd_journal]
+  filename_contains: [syslog, messages]
+
+fields:
+  service: '^\[([^\s\]]+)'
+# service stays an Event property (no Service node, decision 2026-12-08)
