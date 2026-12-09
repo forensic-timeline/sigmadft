@@ -325,6 +325,20 @@ async def create_case(request: Request, name: str = Query(...), decode: bool = Q
     return {"db": job.db, "job": job.to_dict()}
 
 
+@app.delete("/api/cases/{db}")
+def delete_case(db: str, request: Request) -> Dict[str, Any]:
+    """Delete a case: DROP DATABASE and the case's files in results/
+    (sigmadft-* only, from this machine only). dataset/uploads is kept."""
+    _local_only(request)
+    _check(db)
+    try:
+        return _cases.delete_case(db, remove_results=True)
+    except CaseError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except (DriverError, Neo4jError) as e:
+        raise HTTPException(status_code=502, detail=_error_text(e))
+
+
 @app.get("/api/jobs/{job_id}")
 def job_status(job_id: str) -> Dict[str, Any]:
     try:

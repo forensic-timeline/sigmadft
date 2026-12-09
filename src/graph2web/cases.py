@@ -86,6 +86,44 @@ def results_dir_for(csv_path: Path) -> Path:
         return RESULTS_DIR
 
 
+def result_files(info: Dict[str, Any]) -> List[Path]:
+    """The case's files in results/ (from its :Case facts): detection and
+    grouped output of every rule source (json + csv, the case's decode
+    setting) and, for an uploaded case, its copy in results/uploads.
+    Only existing files inside results/ are returned."""
+    src = info.get("source_csv")
+    if not src:
+        return []
+    csv_path = Path(src)
+    folder = results_dir_for(csv_path)
+    decode = bool(info.get("decode"))
+    names = set()
+    for source in pipeline.RULE_SOURCES:
+        stem = pipeline.output_stem(str(csv_path), source, decode)
+        for ext in (".json", ".csv"):
+            names.add(folder / f"{stem}{ext}")
+            names.add(folder / f"{stem}_grouped{ext}")
+    for key in ("detection_output", "grouped_output"):
+        if info.get(key):
+            p = Path(info[key])
+            names.update({p, p.with_suffix(".csv"), p.with_suffix(".json")})
+    try:
+        if csv_path.resolve().parent == UPLOAD_DIR.resolve():
+            names.add(UPLOAD_COPY_DIR / csv_path.name)
+    except OSError:
+        pass
+    root = RESULTS_DIR.resolve()
+    out = []
+    for p in names:
+        try:
+            r = p.resolve()
+        except OSError:
+            continue
+        if r.is_file() and r.is_relative_to(root):
+            out.append(r)
+    return sorted(set(out))
+
+
 def check_plaso_header(path: Path) -> None:
     with open(path, encoding="utf-8-sig", newline="") as f:
         header = next(csv.reader(f), [])
@@ -199,9 +237,10 @@ class Cases:
         with self._driver().session(database="system") as s:
             return [r["name"] for r in s.run("SHOW DATABASES YIELD name RETURN DISTINCT name")]
 
-    def delete_case(self, db: str) -> Dict[str, Any]:
-        """Drop the case database (DROP DATABASE). Files are kept: the uploaded
-        CSV (dataset/uploads) and the SigmaDFT results (results/)."""
+    def delete_case(self, db: str, remove_results: bool = False) -> Dict[str, Any]:
+        """Drop the case database (DROP DATABASE). The uploaded CSV
+        (dataset/uploads) is kept. remove_results: the case's files in
+        results/ are deleted too (see result_files); otherwise kept."""
         config.check_database_name(db)
         with _jobs_lock:
             running = active_job(db)
@@ -209,12 +248,27 @@ class Cases:
                 raise CaseError(f"'{db}' is busy with a job ({running.kind}); wait until it has finished.", 409)
         if db not in self.all_databases():
             raise CaseError(f"Case '{db}' does not exist.", 404)
+        files: List[Path] = []
+        if remove_results:
+            writer = self.writer(db)
+            try:
+                info = writer.get_case() or {}
+            finally:
+                writer.close()
+            files = result_files(info)
         with self._driver().session(database="system") as s:
             s.run(f"DROP DATABASE `{db}` IF EXISTS WAIT 120 SECONDS").consume()
         # the webdft structure cache belongs to the database, not a result file
         from webdft import structure
         structure.remove_cache(RESULTS_DIR, db)
-        return {"db": db, "deleted": True}
+        removed = []
+        for f in files:
+            try:
+                f.unlink()
+                removed.append(str(f.relative_to(PROJECT_ROOT)))
+            except FileNotFoundError:
+                pass
+        return {"db": db, "deleted": True, "removed_files": removed}
 
     def case_info(self, db: str) -> Dict[str, Any]:
         config.check_database_name(db)

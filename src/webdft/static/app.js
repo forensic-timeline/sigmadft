@@ -26,7 +26,13 @@ const NOT_ACTOR = new Set(["NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE"]);
 // agent) keeps that pass busy past the Windows GPU timeout (TDR, ±2 s), the
 // GPU is reset and Chrome then blocks WebGL for the site. A hub keeps an
 // evenly spread LINK_CAP of its relationships in the layout and the drawing.
-const LINK_CAP = 5000;
+// The user can change it (Filter view > Relationships, or the pencil after
+// "hub relationships left out" in the status bar); kept per browser.
+const LINK_CAP_DEFAULT = 5000, LINK_CAP_MIN = 100, LINK_CAP_MAX = 10000000, LINK_CAP_RISKY = 20000;
+let LINK_CAP = (() => {
+  const v = Math.round(Number(localStorage.getItem("webdft.linkCap")));
+  return Number.isFinite(v) && v >= LINK_CAP_MIN && v <= LINK_CAP_MAX ? v : LINK_CAP_DEFAULT;
+})();
 const MAX_HIGHLIGHT = 5000;    // neighbours highlighted on selection
 const NB_FETCH = 300;          // neighbours whose captions the inspector fetches
 const NB_SHOW = 25;            // neighbours listed per relationship group
@@ -50,6 +56,7 @@ const state = {
   rotation: 0, rotationTarget: 0,   // degrees the positions are turned / slider value
   tl: { order: null, page: 0, token: 0, rows: new Map(), rowsH: new Map(), tab: "events", hClosed: false },
   sel: new Set(),              // multi-selected node indices
+  labelAlways: new Set(),      // nodes whose label is always shown (inspector button)
   pinned: new Set(),   // timeline: shown events in order, page, event_id -> output row
   labelFrame: 0, labelDrawn: 0, labelTrackSet: new Set(), labelHubs: new Set(),
   labelSampled: new Map(), labelSampleStale: true,
@@ -199,7 +206,8 @@ function buildLinks() {
     count++;
   }
   state.linkCount = { count, wanted };
-  return { links: Float32Array.from(out.subarray(0, 2 * count)), count, wanted };
+  const links = state.linkArr = Float32Array.from(out.subarray(0, 2 * count));
+  return { links, count, wanted };
 }
 
 function pointColors() {
@@ -266,9 +274,51 @@ async function loadCases() {
     return `<label><input type="radio" name="case" value="${esc(c.db)}" ${c.db === want || (!want && k === 0) ? "checked" : ""}>` +
       `<span class="name">${esc(c.db)}</span>` +
       `<span class="size">${fmt(c.nodes)} nodes · ${fmt(c.relationships)} rel.</span>` +
+      `<button type="button" class="icon-btn case-delete" data-delete="${esc(c.db)}" title="Delete case ${esc(c.db)}" ` +
+      `aria-label="Delete case ${esc(c.db)}">${TRASH_ICON}</button>` +
       `<span class="sub">${esc(sub)}${c.db === localStorage.getItem("webdft.db") ? " · last opened" : ""}</span></label>`;
   }).join("") : `<p class="muted">No sigmadft-* database found.</p>`;
   $("btn-case-open").disabled = !list.querySelector("input:checked");
+}
+
+const TRASH_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.7 6.5v4.5M9.3 6.5v4.5"/></svg>';
+
+// Delete a case (Choose a case > trash icon): confirm inline under the row, then
+// DROP DATABASE on the server and remove its files in results/.
+function askDeleteCase(label, db) {
+  const list = $("case-list");
+  list.querySelectorAll(".case-confirm").forEach((x) => x.remove());
+  const box = document.createElement("div");
+  box.className = "case-confirm";
+  box.setAttribute("role", "alert");
+  box.innerHTML = `<p>Delete database <code>${esc(db)}</code> permanently? Its graph, detection and high-level events `
+    + `and its result files are removed and cannot be restored.</p>`
+    + `<div class="case-confirm-row"><button type="button" data-act="no">Cancel</button>`
+    + `<button type="button" class="danger" data-act="yes">Delete case</button></div>`;
+  label.after(box);
+  const msg = box.querySelector("p"), yes = box.querySelector('[data-act="yes"]'), no = box.querySelector('[data-act="no"]');
+  no.addEventListener("click", () => { box.remove(); label.querySelector(".case-delete").focus(); });
+  yes.addEventListener("click", async () => {
+    yes.disabled = no.disabled = true;
+    yes.textContent = "Deleting…";
+    try {
+      const res = await fetch(`api/cases/${encodeURIComponent(db)}`, { method: "DELETE" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    } catch (err) {
+      msg.textContent = `Could not delete ${db}: ${err.message}`;
+      msg.classList.add("error");
+      yes.textContent = "Delete case";
+      yes.disabled = no.disabled = false;
+      return;
+    }
+    if (localStorage.getItem("webdft.db") === db) localStorage.removeItem("webdft.db");
+    if (db === state.db) { location.reload(); return; }   // the open case is gone: start over
+    setStatus(`Case ${db} deleted.`);
+    loadCases();
+  });
+  no.focus();
 }
 
 function openCasePicker() {
@@ -288,14 +338,30 @@ function bindCasePicker() {
     openCase(pick.value).catch((e) => { hideLoader(); setStatus(`Could not open ${pick.value}: ${e.message}`, true); });
   };
   $("btn-case-open").addEventListener("click", open);
-  $("case-list").addEventListener("dblclick", (e) => { if (e.target.closest("label")) open(); });
+  $("case-list").addEventListener("click", (e) => {
+    const trash = e.target.closest(".case-delete");
+    if (!trash) return;
+    e.preventDefault(); e.stopPropagation();
+    askDeleteCase(trash.closest("label"), trash.dataset.delete);
+  });
+  $("case-list").addEventListener("dblclick", (e) => {
+    if (e.target.closest(".case-delete, .case-confirm")) return;
+    if (e.target.closest("label")) open();
+  });
   $("case-dialog").addEventListener("click", (e) => { if (e.target === $("case-dialog")) $("case-dialog").close(); });
 }
 
 // ---------------------------------------------------------------- open a case
 
+// Anomaly colors need anomaly detection (Analysis, step 1) to have run on the case
+function anomalyReady() {
+  const stage = analysis.info && analysis.info.stage;
+  return stage === "detected" || stage === "reconstructed";
+}
+
 function setColorMode(mode) {
   if (mode === "community" && !commResult()) mode = "label";
+  if (mode === "anomaly" && !anomalyReady()) mode = "label";
   state.colorMode = mode;
   renderChips();
   renderColorLegend();
@@ -308,7 +374,9 @@ function setColorMode(mode) {
   renderLegend();
 }
 
-async function openCase(db) {
+// opts.view "hles": open straight in the high-level event chain (after event
+// reconstruction): only the HighLevelEvent nodes are drawn and laid out.
+async function openCase(db, opts = {}) {
   if (!document.createElement("canvas").getContext("webgl2")) {
     setStatus("WebGL2 is not available (blocked after a GPU reset? restart the browser).", true);
     return;
@@ -362,13 +430,21 @@ async function openCase(db) {
   state.lkind = GraphFilters.labelKinds(s.n, s.nodeLabel, s.meta.labels);
   const large = s.n > LARGE_NODES;
   state.shownTypes = new Set(s.meta.rel_types.filter((t) => !large || !NOT_ACTOR.has(t)));
-  $("opt-links").checked = !large;
+  state.linkPref = null;               // "Draw relationships" follows the shown nodes again
+  state.linkMasked = false;
+  state.shownN = null;
   const positions = state.positions = new Float32Array(s.n * 2);
   const r = 4096 * 0.45;
   for (let i = 0; i < s.n; i++) {   // random start in a disk around the centre
     const a = Math.random() * 2 * Math.PI, d = r * Math.sqrt(Math.random());
     positions[2 * i] = 2048 + d * Math.cos(a);
     positions[2 * i + 1] = 2048 + d * Math.sin(a);
+  }
+  if (opts.view === "hles") {          // known from the labels already, before the times arrive
+    const hle = s.meta.labels.indexOf("HighLevelEvent");
+    const vis = state.visible = new Uint8Array(s.n);
+    for (let i = 0; i < s.n; i++) if (s.nodeLabel[i] === hle) vis[i] = 1;
+    state.view = "hles";
   }
   renderLegend();
   renderTypes();
@@ -387,21 +463,102 @@ async function openCase(db) {
   renderChips();
   $("search").disabled = false;
   const timesLoaded = loadTimes(db, s);
+  if (state.view === "hles") {
+    await timesLoaded;
+    if (state.s !== s || !state.times) return;
+    showTimelineTab("hles");
+    await applyFilters();
+    renderViewBanner();
+    $("btn-hle-show").setAttribute("aria-pressed", "true");
+    state.userMoved = false;
+    relayout();
+    setStatus("High-level event chain: only the high-level events are shown. Back to full graph to see everything.");
+    return;
+  }
   if (lay.algo !== "force") timesLoaded.then(() => { if (state.s === s) runLayoutAlgo(); });
+}
+
+// Link style follows the number of SHOWN nodes, not the size of the case: more
+// than LARGE_NODES shown = faint links without arrows, and none unless "Draw
+// relationships" is on; fewer = the normal style, drawn. The high-level event
+// chain and the event path are always drawn normally. "Draw relationships" set
+// by hand (state.linkPref) wins over the automatic choice until the case is
+// opened again. When links are not drawn, the selected node's own
+// relationships still are (the others get a transparent color).
+function shownNodeCount() {
+  const vis = state.visible, s = state.s;
+  if (!vis) return s.n;
+  let k = 0;
+  for (let i = 0; i < s.n; i++) if (vis[i]) k++;
+  return k;
+}
+
+function linksDrawn() {
+  const focused = state.view === "hles" || state.view === "path";
+  if (focused) return true;
+  return state.linkPref != null ? state.linkPref : (state.shownN ?? state.s.n) <= LARGE_NODES;
+}
+
+function linkStyle() {
+  const focused = state.view === "hles" || state.view === "path";
+  const big = (state.shownN ?? state.s.n) > LARGE_NODES && !focused;
+  const drawn = linksDrawn();
+  const selOnly = !drawn && state.selected != null;      // only the selected node's relationships
+  return {
+    linkOpacity: big && !selOnly ? 0.25 : 0.6,
+    linkDefaultWidth: big && !selOnly ? 0.5 : 1,
+    linkDefaultArrows: !big || selOnly,
+    renderLinks: drawn || selOnly,
+    // cosmos.gl fades links that are long on screen (to 0.25); with a node
+    // selected its relationships must stay readable, so no fading then
+    linkVisibilityMinTransparency: state.selected != null ? 1 : 0.25,
+  };
+}
+
+function applyLinkStyle() {
+  const g = state.graph;
+  if (!g || !state.s) return;
+  const cfg = linkStyle();
+  $("opt-links").checked = linksDrawn();
+  g.setConfigPartial(cfg);
+  const selOnly = !linksDrawn() && state.selected != null;
+  const links = state.linkArr;
+  if (state.selected != null && links) {
+    // the selected node's relationships in ink; the others keep the edge color
+    // (or are transparent when relationships are not drawn)
+    const i = state.selected, n = links.length / 2;
+    const colors = new Float32Array(n * 4);
+    const on = rgba(T.ink, 0.85);
+    if (!selOnly) {
+      const off = rgba(T.edge);
+      for (let e = 0; e < n; e++) colors.set(off, e * 4);
+    }
+    let k = 0;
+    for (let e = 0; e < n; e++) {
+      if (links[2 * e] === i || links[2 * e + 1] === i) { colors.set(on, e * 4); k++; }
+    }
+    g.setLinkColors(colors);
+    state.linkMasked = true;
+    state.selLinkCount = k;
+  } else if (state.linkMasked) {
+    g.setLinkColors(new Float32Array(0));            // back to the default color
+    state.linkMasked = false;
+    state.selLinkCount = 0;
+  }
+  g.render(undefined, 0);
 }
 
 function draw() {
   const s = state.s;
+  state.shownN = shownNodeCount();
+  $("opt-links").checked = linksDrawn();
   const { links, count, wanted } = buildLinks();
   const big = s.n > LARGE_NODES;
   const graph = state.graph = new Cosmos.Graph($("graph"), {
     backgroundColor: T.canvas,
     pointDefaultColor: T.other,
     linkDefaultColor: T.edge,
-    linkOpacity: big ? 0.25 : 0.6,
-    linkDefaultWidth: big ? 0.5 : 1,
-    linkDefaultArrows: !big,
-    renderLinks: $("opt-links").checked,
+    ...linkStyle(),
     scalePointsOnZoom: true,
     hoveredPointRingColor: T.ink,
     focusedPointRingColor: T.ink,
@@ -451,8 +608,11 @@ function draw() {
       closeInspector();
     },
   });
-  graph.setPointPositions(state.positions);
+  const start = new Float32Array(state.positions);
+  if (state.visible) for (let i = 0; i < s.n; i++) if (!state.visible[i]) start[2 * i] = start[2 * i + 1] = NaN;
+  graph.setPointPositions(start);
   state.pinned = new Set();
+  state.labelAlways = new Set();
   state.sel = new Set();
   renderSelection();
   if (!state.dblBound) { state.dblBound = true; $("graph").addEventListener("dblclick", onGraphDblClick, true); }
@@ -543,14 +703,61 @@ function shownCount() {
   return k;
 }
 
+const PENCIL_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" ' +
+  'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2.5 13.5 5 5.5 13H3v-2.5z"/><path d="M9.5 4 12 6.5"/></svg>';
+
+// Relationships per node in the layout (LINK_CAP): input in Filter view > Relationships
+function renderLinkCap() {
+  const input = $("opt-link-cap");
+  if (document.activeElement !== input) input.value = LINK_CAP;
+  input.classList.remove("invalid");
+  $("link-cap-warn").hidden = LINK_CAP <= LINK_CAP_RISKY;
+}
+
+function setLinkCap(value) {
+  const v = Math.round(Number(value));
+  if (!Number.isFinite(v) || v < LINK_CAP_MIN || v > LINK_CAP_MAX) { $("opt-link-cap").classList.add("invalid"); return false; }
+  if (v !== LINK_CAP) {
+    LINK_CAP = v;
+    if (v === LINK_CAP_DEFAULT) localStorage.removeItem("webdft.linkCap"); else localStorage.setItem("webdft.linkCap", String(v));
+    const g = state.graph;
+    if (g && state.s) {
+      const wasRunning = g.isSimulationRunning;
+      g.setLinks(buildLinks().links);
+      state.linkMasked = false;
+      applyLinkStyle();
+      g.render(undefined, 0);
+      if (wasRunning && !g.isSimulationRunning) g.unpause();
+      renderCounts();
+      setStatus(`Relationships per node in the layout: ${fmt(v)}; ${state.linkCount.wanted > state.linkCount.count
+        ? `${fmt(state.linkCount.wanted - state.linkCount.count)} hub relationships left out` : "every shown relationship is in the layout"}.`);
+    }
+  }
+  renderLinkCap();
+  return true;
+}
+
+// The pencil in the status bar: open the sidebar at Filter view > Relationships
+function editLinkCap() {
+  if (document.body.classList.contains("no-sidebar")) $("btn-sidebar").click();
+  if ($("btn-view").getAttribute("aria-expanded") !== "true") $("btn-view").click();
+  const input = $("opt-link-cap");
+  input.scrollIntoView({ block: "center", behavior: "smooth" });
+  input.focus();
+  input.select();
+}
+
 function renderCounts() {
   const s = state.s, lc = state.linkCount;
   $("btn-export-graph").disabled = !s;
   if (!s) { $("counts").textContent = ""; return; }
+  const left = lc && lc.wanted > lc.count ? lc.wanted - lc.count : 0;
   const shown = shownCount();
-  $("counts").textContent = `${shown === s.n ? fmt(s.n) : `${fmt(shown)}/${fmt(s.n)}`} nodes · ` +
-    `${fmt(s.m)} relationships, ${fmt(lc ? lc.count : 0)} in the layout` +
-    (lc && lc.wanted > lc.count ? ` (${fmt(lc.wanted - lc.count)} hub relationships left out)` : "");
+  $("counts").innerHTML = esc(`${shown === s.n ? fmt(s.n) : `${fmt(shown)}/${fmt(s.n)}`} nodes · ` +
+    `${fmt(s.m)} relationships, ${fmt(lc ? lc.count : 0)} in the layout`) +
+    (left ? esc(` (${fmt(left)} hub relationships left out`) +
+      `<button type="button" class="sb-btn sb-edit" data-edit-link-cap title="Change the limit of ${esc(fmt(LINK_CAP))} relationships per node in the layout" ` +
+      `aria-label="Change the limit of relationships per node">${PENCIL_ICON}</button>)` : "");
 }
 
 function renderLegend() { renderNodes(); renderColorLegend(); }
@@ -673,6 +880,9 @@ function applyFiltersNow() {
     g.setPointPositions(pos, true);
   }
   g.setLinks(buildLinks().links);
+  state.shownN = shownNodeCount();
+  state.linkMasked = false;              // new links: the colors start over
+  applyLinkStyle();
   g.render(undefined, 0);
   if (wasRunning && !g.isSimulationRunning) g.unpause();
   if (state.selected != null && vis && !vis[state.selected]) closeInspector();
@@ -708,6 +918,7 @@ function renderChips() {
       }
     });
     s.meta.rel_types.forEach((t) => {
+      if (state.view === "hles" && t === "FOLLOWED_BY") return;   // the chain always shows it
       if (!state.shownTypes.has(t)) chips.push(["type", t, "Hidden relationship", t, `Relationships ${t} are hidden`, null]);
     });
   }
@@ -841,6 +1052,7 @@ function updateLabelTrack() {
   idx.length = Math.min(idx.length, LABEL_TRACK);
   state.labelHubs = new Set(idx.slice(0, LABEL_HUBS));
   if (state.selected != null && !idx.includes(state.selected)) idx.push(state.selected);
+  for (const i of state.labelAlways) if (!idx.includes(i)) idx.push(i);
   state.labelTrack = idx;
   state.labelTrackSet = new Set(idx);
   g.trackPointPositionsByIndices(idx);
@@ -902,7 +1114,8 @@ function renderLabels() {
   state.labelDrawn = performance.now();
   const box = $("labels"), g = state.graph;
   const placed = [], want = [];
-  if (g && state.labelMode !== "off" && state.labelTrack && !state.contextLost) {
+  const labelsOff = state.labelMode === "off";
+  if (g && state.labelTrack && !state.contextLost && (!labelsOff || state.labelAlways.size)) {
     const pos = g.getTrackedPointPositionsMap({ nonBlocking: true });   // the first read blocks, later ones are cached + refreshed
     // plus the most connected nodes on screen, so zooming in also labels local
     // nodes that are not among the most connected of the whole graph
@@ -910,7 +1123,7 @@ function renderLabels() {
     // found again only when the view settles (labelSampleStale: zoom/pan end,
     // layout stop, filters); while the layout runs points move, so only the
     // tracked nodes are labeled.
-    if (state.simRunning) state.labelSampled = new Map();
+    if (state.simRunning || labelsOff) state.labelSampled = new Map();
     else if (state.labelSampleStale) {
       state.labelSampled = onScreenCandidates(g, box.clientWidth, box.clientHeight);
       state.labelSampleStale = false;
@@ -918,19 +1131,22 @@ function renderLabels() {
     const sampled = state.labelSampled;
     const off = state.csr.offset, deg = (v) => off[v + 1] - off[v];
     const extra = [...sampled.keys()].filter((i) => !state.labelTrackSet.has(i)).sort((a, b) => deg(b) - deg(a) || a - b);
-    const merged = [], track = state.labelTrack;
+    const merged = [], track = labelsOff ? [] : state.labelTrack;
     for (let a = 0, b = 0; a < track.length || b < extra.length;) {
       if (b >= extra.length || (a < track.length && deg(track[a]) >= deg(extra[b]))) merged.push(track[a++]);
       else merged.push(extra[b++]);
     }
     const W = box.clientWidth, H = box.clientHeight, vis = state.visible;
-    const order = state.selected != null ? [state.selected, ...merged] : merged;
+    // forced first: the selected node (bold), then the always-shown labels
+    const sel = labelsOff ? null : state.selected;          // labels Off: only the always-shown ones
+    const forcedList = [...(sel != null ? [sel] : []), ...[...state.labelAlways].filter((i) => i !== sel)];
+    const forcedSet = new Set(forcedList);
+    const order = [...forcedList, ...merged];
     for (let k = 0; k < order.length; k++) {
       const i = order[k];
-      if (placed.length >= LABEL_MAX) break;
+      const forced = k < forcedList.length;
+      if (!forced && (placed.length >= LABEL_MAX || forcedSet.has(i))) { if (placed.length >= LABEL_MAX) break; continue; }
       if (vis && !vis[i]) continue;
-      const forced = k === 0 && state.selected != null;      // the selected node, always labeled
-      if (!forced && i === state.selected) continue;           // ... once
       const p = pos.get(i) || sampled.get(i);
       if (!p || !Number.isFinite(p[0])) continue;
       const r = g.spaceToScreenRadius(state.sizes[i] / 2);
@@ -943,7 +1159,7 @@ function renderLabels() {
       const w = labelWidth(text), bx = x + r + 3, by = y - LABEL_H / 2;
       const G = LABEL_GAP;
       if (!forced && placed.some((b) => bx < b.x + b.w + G && bx + w + G > b.x && by < b.y + LABEL_H + G && by + LABEL_H + G > b.y)) continue;
-      placed.push({ x: bx, y: by, w, text, sel: forced });
+      placed.push({ x: bx, y: by, w, text, sel: i === state.selected });
     }
   }
   const kids = box.children;
@@ -1111,6 +1327,9 @@ function renderAnalysis(error = "") {
   $("detect-source").disabled = busy || !info;
   $("btn-anomaly-color").disabled = busy || !detected || !state.graph;
   $("btn-anomaly-color").setAttribute("aria-pressed", String(state.colorMode === "anomaly"));
+  const seg = document.querySelector('[data-color="anomaly"]');
+  if (seg) seg.disabled = !detected;
+  if (!detected && state.colorMode === "anomaly") setColorMode("label");
   if (detected && info.rule_source && !busy) $("detect-source").value = info.rule_source;
   let status;
   if (error) status = error;
@@ -1432,6 +1651,7 @@ function bindLayouts() {
 async function setView(view) {
   if (!state.s || !state.times || state.view === view) return;
   state.view = view;
+  applyLinkStyle();
   await applyFilters();
   renderViewBanner();
   $("btn-hle-show").setAttribute("aria-pressed", String(view === "hles"));
@@ -1502,8 +1722,13 @@ async function runJob(db, job) {
     analysis.busy = false;
     analysis.job = null;
     if (state.db === db) {
-      await openCase(db);            // the structure changed (detected events, anomaly flags)
-      if (job.kind === "detect") setColorMode("anomaly");
+      // the structure changed (detected events, anomaly flags / new high-level events);
+      // after event reconstruction the case opens straight in the high-level event chain
+      await openCase(db, job.kind === "reconstruct" ? { view: "hles" } : {});
+      if (job.kind === "detect") {
+        await loadCaseInfo();        // stage is "detected" now, so anomaly colors are allowed
+        setColorMode("anomaly");
+      }
     }
     setStatus(`${db}: ${(job.result && job.result.summary) || "done"}.`);
   } catch (e) {
@@ -1543,6 +1768,8 @@ const ANALYSIS_HELP = {
   path: ["Event path", "Analysis of the shortest paths that connect two nodes through events."],
   centrality: ["Centrality ranking", "Analysis to rank the most important nodes by their position in the graph."],
   profile: ["Actor profile", "Analysis of what each IP address and user did in the case."],
+  linkCap: ["Most relationships per node",
+    "Keeps the drawing light and safe for the graphics card: a very connected node draws only this many of its relationships, while the data and the analyses keep them all."],
   reconstruct: ["Event reconstruction",
     "Analysis of the main sequence of events, built by aggregating low-level events that share the same anomaly type."],
 };
@@ -1590,6 +1817,7 @@ function bindHelp() {
     if (e.key === "Escape" && state.helpFor) { hideHelp(true); e.stopPropagation(); }   // first Esc: only the help
   }, true);
   $("analysis-panel").addEventListener("scroll", () => hideHelp(true));
+  $("sidebar").addEventListener("scroll", () => hideHelp(true), true);
 }
 
 function bindAnalysis() {
@@ -2617,6 +2845,23 @@ function renderPathStep() {
 }
 
 // Inspector: use the shown node as an end of the event path
+// Inspector: keep the label of this node on the graph, whatever its size or the label mode
+function renderLabelPick(i) {
+  const box = $("ins-label");
+  if (!box) return;
+  const on = state.labelAlways.has(i), n = state.labelAlways.size;
+  box.innerHTML = `<button type="button" data-label-always aria-pressed="${on}" title="${on ? "Click again to show this label only when there is room"
+    : "Keep this node's label on the graph, at any zoom"}">Always show label${on ? " ✓" : ""}</button>` +
+    (n && !(n === 1 && on) ? `<button type="button" class="mini" data-label-always-clear title="Stop always showing the labels of ${fmt(n)} node${n === 1 ? "" : "s"}">Clear all (${fmt(n)})</button>` : "");
+}
+
+function setLabelAlways(i, on) {
+  if (on) state.labelAlways.add(i); else state.labelAlways.delete(i);
+  updateLabelTrack();
+  scheduleLabels();
+  if (state.selected != null) renderLabelPick(state.selected);
+}
+
 function renderPathPick(i) {
   const box = $("ins-path");
   if (!box) return;
@@ -2646,6 +2891,8 @@ function bindPath() {
   $("ins-body").addEventListener("click", (e) => {
     const b = e.target.closest("[data-path-end]");
     if (b && state.selected != null) setPathEnd(b.dataset.pathEnd, state.selected);
+    if (e.target.closest("[data-label-always]") && state.selected != null) setLabelAlways(state.selected, !state.labelAlways.has(state.selected));
+    if (e.target.closest("[data-label-always-clear]")) { state.labelAlways.clear(); updateLabelTrack(); scheduleLabels(); renderLabelPick(state.selected); }
   });
 }
 
@@ -3213,6 +3460,7 @@ function select(i, zoom = false) {
   }
   if (state.sel.size) highlight = [...state.sel];
   g.setConfigPartial({ focusedPointIndex: i, highlightedPointIndices: highlight });
+  applyLinkStyle();
   if (zoom) { state.userMoved = true; g.zoomToPointByIndex(i, 600, 3, false); }
   renderInspector(i);
   if (state.labelTrack && !state.labelTrack.includes(i)) updateLabelTrack();
@@ -3375,6 +3623,7 @@ function closeInspector() {
   timelineFollow(null);
   if (state.graph) state.graph.setConfigPartial({ focusedPointIndex: undefined,
     highlightedPointIndices: state.sel && state.sel.size ? [...state.sel] : undefined });
+  applyLinkStyle();
 }
 
 const SHOW_FIRST = ["datetime", "timestamp_desc", "sigmadft_type", "sigmadft_category", "log_file", "log_type",
@@ -3438,11 +3687,12 @@ async function renderInspector(i) {
 
   $("ins-body").innerHTML =
     `<div class="chips">${chips.join("")}</div>` +
-    (facts ? `<h3>Facts</h3><dl class="facts">${facts}</dl>` : "") + `<div id="ins-path" class="path-pick"></div><div id="ins-cent"></div><div id="ins-profile"></div>` + longs +
+    (facts ? `<h3>Facts</h3><dl class="facts">${facts}</dl>` : "") + `<div id="ins-label" class="path-pick"></div><div id="ins-path" class="path-pick"></div><div id="ins-cent"></div><div id="ins-profile"></div>` + longs +
     `<h3>Relationships · ${fmt(degree(i))}</h3>${nb || `<p class="muted">None.</p>`}` +
     `<details><summary>All properties (${Object.keys(p).length})</summary><table class="props">${all}</table></details>`;
   renderProfileBlock(i);
   renderCentBlock(i);
+  renderLabelPick(i);
   renderPathPick(i);
   renderPathStep();
 }
@@ -3458,6 +3708,7 @@ function applyTheme(name) {
     state.graph.setConfigPartial({ backgroundColor: T.canvas, linkDefaultColor: T.edge, pointDefaultColor: T.other,
                                    hoveredPointRingColor: T.ink, focusedPointRingColor: T.ink });
     state.graph.setPointColors(pointColors());
+    applyLinkStyle();                  // the selected node's link colors follow the theme
     state.graph.render();
   }
   renderLegend();
@@ -3768,7 +4019,7 @@ function vectorLayout(area) {
     nodes.push(i);
   }
   const pairs = [];
-  if ($("opt-links").checked) {
+  if (linksDrawn()) {
     const links = buildLinks().links;
     for (let k = 0; k < links.length; k += 2) {
       const a = links[k], b = links[k + 1];
@@ -3863,21 +4114,22 @@ async function vectorScene(area, limited = true) {
       labels.push({ text: d.textContent, x: rr.left - cbox.left, y: rr.top - cbox.top + LABEL_H / 2 + 4, color: ink, size: 12,
                     weight: sel ? 700 : 400, box: null });
     }
-  } else if (state.labelMode !== "off") {
-    const order = [...L.nodes].sort((p, q) => degree(q) - degree(p) || p - q);
+  } else {
+    const order = state.labelMode === "off" ? [] : [...L.nodes].sort((p, q) => degree(q) - degree(p) || p - q);
     const hubs = new Set(order.slice(0, LABEL_HUBS));
-    let cand = order.filter((i) => R(i) >= LABEL_MIN_R || hubs.has(i)).slice(0, 400);
-    if (state.selected != null && px.has(state.selected)) cand = [state.selected, ...cand.filter((i) => i !== state.selected)];
-    const names = await fetchCaptions(cand);
+    const forcedSet = new Set([state.labelMode === "off" ? null : state.selected, ...state.labelAlways].filter((i) => i != null && px.has(i)));
+    const cand = [...forcedSet, ...order.filter((i) => !forcedSet.has(i) && (R(i) >= LABEL_MIN_R || hubs.has(i))).slice(0, 400)];
+    const names = cand.length ? await fetchCaptions(cand) : [];
     const placed = [];
     cand.forEach((i, k) => {
-      if (placed.length >= LABEL_MAX) return;
-      const forced = i === state.selected, text = shorten(names[k], LABEL_CHARS), w = labelWidth(text);
+      const forced = forcedSet.has(i);
+      if (!forced && placed.length >= LABEL_MAX) return;
+      const text = shorten(names[k], LABEL_CHARS), w = labelWidth(text);
       const bx = X(i) + R(i) + 3, by = Y(i) - LABEL_H / 2, G = LABEL_GAP;
       if (bx > L.W || by > L.H || by + LABEL_H < 0) return;
       if (!forced && placed.some((b) => bx < b.x + b.w + G && bx + w + G > b.x && by < b.y + LABEL_H + G && by + LABEL_H + G > b.y)) return;
       placed.push({ x: bx, y: by, w });
-      labels.push({ text, x: bx, y: by + LABEL_H / 2 + 4, color: ink, size: 12, weight: forced ? 700 : 400, box: null });
+      labels.push({ text, x: bx, y: by + LABEL_H / 2 + 4, color: ink, size: 12, weight: i === state.selected ? 700 : 400, box: null });
     });
   }
   const { n, m } = exportCounts("shown");
@@ -4040,7 +4292,16 @@ function bindGraphExport() {
 function bind() {
   bindCasePicker();
   bindGraphExport();
-  $("link-cap").textContent = fmt(LINK_CAP);
+  renderLinkCap();
+  $("opt-link-cap").min = LINK_CAP_MIN;
+  $("opt-link-cap").max = LINK_CAP_MAX;
+  $("opt-link-cap").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); setLinkCap($("opt-link-cap").value); }
+    else if (e.key === "Escape") { e.stopPropagation(); $("opt-link-cap").value = LINK_CAP; $("opt-link-cap").blur(); }
+  });
+  $("opt-link-cap").addEventListener("change", () => setLinkCap($("opt-link-cap").value));
+  $("btn-link-cap-reset").addEventListener("click", () => setLinkCap(LINK_CAP_DEFAULT));
+  $("counts").addEventListener("click", (e) => { if (e.target.closest("[data-edit-link-cap]")) editLinkCap(); });
   $("stage").addEventListener("mousemove", (e) => { mouse = { x: e.clientX, y: e.clientY }; });
   $("btn-layout").addEventListener("click", () => {
     const g = state.graph;
@@ -4090,7 +4351,7 @@ function bind() {
     localStorage.setItem("webdft.legendOpen", $("color-legend-list").hidden ? "1" : "0");
     renderColorLegend();
   });
-  $("opt-links").addEventListener("change", (e) => state.graph && state.graph.setConfigPartial({ renderLinks: e.target.checked }));
+  $("opt-links").addEventListener("change", (e) => { state.linkPref = e.target.checked; applyLinkStyle(); });
   $("opt-fps").addEventListener("change", syncFpsMonitor);
   document.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => setColorMode(b.dataset.color)));
   document.querySelectorAll("[data-theme-choice]").forEach((b) => {
