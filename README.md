@@ -95,13 +95,6 @@ libraries:
 pip install neo4j fastapi uvicorn
 ```
 
-They connect to `bolt://127.0.0.1:7687` as user `neo4j` by default. Set the
-connection with the environment variables `TIMELINE2GRAPHDFT_NEO4J_URI`,
-`TIMELINE2GRAPHDFT_NEO4J_USER` and `TIMELINE2GRAPHDFT_NEO4J_PASSWORD` (the web
-app can also change it in *Settings > Database*). On Windows use `127.0.0.1`,
-not `localhost`: `localhost` tries IPv6 first and every new connection waits
-about 2 seconds.
-
 Run them from the repository root with `src` on `PYTHONPATH`:
 
 ```bash
@@ -116,6 +109,48 @@ python -m webdft --port 8766
 ```
 
 Then open http://127.0.0.1:8766. Only databases named `sigmadft-<name>` are used.
+
+#### Neo4j Connection
+
+By default the tools connect to Neo4j with:
+
+| Setting  | Example value           |
+|----------|-------------------------|
+| URI      | `bolt://127.0.0.1:7687` |
+| Username | `neo4j`                 |
+| Password | the password of your Neo4j server |
+
+On Windows use `127.0.0.1`, not `localhost`: `localhost` tries IPv6 first and
+every new connection waits about 2 seconds.
+
+There are two ways to set the connection.
+
+**In the web app.** Click the gear icon (*Settings*) at the top right, then
+*Database*. When Neo4j cannot be reached, the *Choose a case* dialog also shows
+a *Change connection…* button that opens the same dialog. Fill in the fields as
+in the table above (leave *Password* empty to keep the current one), click
+*Test connection* to check it, then *Save and reconnect*: the list of cases is
+loaded from the new server. The change lasts until the web server restarts.
+
+**With environment variables** (kept for every run; also used by the
+`timeline2graphdft` command line). Set them before starting the server:
+
+```bash
+# Linux / macOS / Git Bash
+export TIMELINE2GRAPHDFT_NEO4J_URI=bolt://127.0.0.1:7687
+export TIMELINE2GRAPHDFT_NEO4J_USER=neo4j
+export TIMELINE2GRAPHDFT_NEO4J_PASSWORD=your-password
+```
+
+```powershell
+# Windows PowerShell
+$env:TIMELINE2GRAPHDFT_NEO4J_URI = "bolt://127.0.0.1:7687"
+$env:TIMELINE2GRAPHDFT_NEO4J_USER = "neo4j"
+$env:TIMELINE2GRAPHDFT_NEO4J_PASSWORD = "your-password"
+```
+
+The settings dialog only works from the computer that runs the web server
+(`127.0.0.1`), and the password is never sent to the browser.
 
 ### 5. Verify Installation
 
