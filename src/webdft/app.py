@@ -47,9 +47,10 @@ RESULTS_DIR = PROJECT_ROOT / "results"
 MAX_NODES_PER_REQUEST = 5000
 
 _driver = None
-# Neo4j connection: starts from timeline2graphdft.config (env vars), can be changed from
-# Settings > Database; a change lasts until the server restarts (never written).
-_conn = {"uri": config.NEO4J_URI, "user": config.NEO4J_USER, "password": config.NEO4J_PASSWORD}
+# Neo4j connection: starts from timeline2graphdft.config (environment variables, then
+# db.json, then defaults without a password); Settings > Database changes it
+# and saves it to db.json, so it is kept after a restart.
+_conn = config.load_connection()
 
 
 def driver():
@@ -290,7 +291,8 @@ def get_connection() -> Dict[str, Any]:
     """Current connection, without the password."""
     c = connection()
     return {"uri": c["uri"], "user": c["user"], "has_password": bool(c["password"]),
-            "database_prefix": config.DATABASE_PREFIX}
+            "database_prefix": config.DATABASE_PREFIX,
+            "saved": config.CONNECTION_FILE.is_file(), "env_override": config.env_overrides()}
 
 
 @app.post("/api/connection/test")
@@ -347,12 +349,18 @@ def job_status(job_id: str) -> Dict[str, Any]:
 
 @app.post("/api/connection")
 def set_connection(req: ConnectionRequest, request: Request) -> Dict[str, Any]:
-    """Apply new settings after a successful test; the old driver is closed."""
+    """Apply new settings after a successful test (the old driver is closed) and save
+    them to db.json."""
     _local_only(request)
     conn = _candidate(req)
     drv, dbs = _try_connection(conn)
     apply_connection(conn, drv)
-    return {"ok": True, "databases": dbs}
+    try:
+        config.save_connection(conn)
+        saved = True
+    except OSError:
+        saved = False   # applied anyway; it lasts until the server restarts
+    return {"ok": True, "databases": dbs, "saved": saved, "env_override": config.env_overrides()}
 
 
 @app.get("/api/structure")

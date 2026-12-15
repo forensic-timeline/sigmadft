@@ -130,10 +130,34 @@ There are two ways to set the connection.
 a *Change connection…* button that opens the same dialog. Fill in the fields as
 in the table above (leave *Password* empty to keep the current one), click
 *Test connection* to check it, then *Save and reconnect*: the list of cases is
-loaded from the new server. The change lasts until the web server restarts.
+loaded from the new server. The settings are saved in `db.json` at the
+project root (plain text, ignored by git), so they are kept after a restart and
+are also used by the `timeline2graphdft` command line. There is no default
+password: on a new install the connection dialog opens by itself when Neo4j
+cannot be reached.
 
-**With environment variables** (kept for every run; also used by the
-`timeline2graphdft` command line). Set them before starting the server:
+**With a `db.json` file.** Copy the example at the project root and fill in
+your connection:
+
+```bash
+cp db.json.example db.json        # Windows: copy db.json.example db.json
+```
+
+```json
+{
+  "uri": "bolt://127.0.0.1:7687",
+  "user": "neo4j",
+  "password": "your-neo4j-password"
+}
+```
+
+`db.json` holds the password in plain text and is ignored by git: never
+commit it. The web app writes the same file when you click *Save and
+reconnect*.
+
+**With environment variables** (also used by the `timeline2graphdft` command
+line; they take priority over `db.json`). Set them before starting the
+server:
 
 ```bash
 # Linux / macOS / Git Bash

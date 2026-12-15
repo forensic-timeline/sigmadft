@@ -50,6 +50,8 @@ src/sigmadft/rules/*
 !src/sigmadft/rules/__init__.py
 
 # ===== File lokal =====
+/db.json
+/db.json.part
 /CLAUDE.md
 /note.txt
 .claude/

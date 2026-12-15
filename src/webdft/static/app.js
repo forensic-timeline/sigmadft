@@ -268,6 +268,8 @@ async function loadCases() {
       + `<p class="muted">Start Neo4j, or change the connection in Settings &gt; Database.</p>`
       + `<button type="button" id="btn-case-conn">Change connection…</button></div>`;
     $("btn-case-conn").addEventListener("click", openDbDialog);
+    // first failure on this page (e.g. a new install without a saved connection): ask for it
+    if (!state.connAsked) { state.connAsked = true; openDbDialog(); }
     return;
   }
   const want = state.db || localStorage.getItem("webdft.db");
@@ -4498,8 +4500,8 @@ function bind() {
 // picker, the case name is plain text.
 // ---------------------------------------------------------------- settings
 // Gear in the top bar = Settings dialog: Database (connection dialog) and Theme,
-// The password never comes to the browser; a change applies until the server
-// restarts.
+// The password never comes to the browser; a saved change is written to
+// db.json on the server (ignored by git) and kept after a restart.
 
 function hostOf(uri) { return String(uri).replace(/^[a-z+]+:\/\//i, ""); }
 
@@ -4536,6 +4538,7 @@ async function openDbDialog() {
   $("db-uri").value = c.uri || "";
   $("db-user").value = c.user || "";
   $("db-pass").value = "";
+  $("db-pass").placeholder = c.has_password ? "Leave empty to keep the current password" : "Neo4j password";
   $("db-prefix").textContent = `${c.database_prefix || "sigmadft-"}*`;
   dbResult("");
   $("db-dialog").showModal();
@@ -4555,7 +4558,9 @@ async function submitConnection(apply) {
     const n = out.databases.length;
     if (!apply) { dbResult(`Connected: ${n} case database${n === 1 ? "" : "s"} found.`, "ok"); return; }
     $("db-dialog").close();
-    setStatus(`Connected to ${hostOf(body.uri)}: ${n} case database${n === 1 ? "" : "s"}.`);
+    const keep = !out.saved ? " Could not save it: it lasts until the server restarts."
+      : out.env_override.length ? " Saved, but environment variables override it at the next start." : "";
+    setStatus(`Connected to ${hostOf(body.uri)}: ${n} case database${n === 1 ? "" : "s"}.${keep}`, !out.saved);
     if (LOCKED_CASE) openCase(LOCKED_CASE).catch((e) => { hideLoader(); setStatus(`Could not open ${LOCKED_CASE}: ${e.message}`, true); });
     else openCasePicker();
   } catch (e) {
