@@ -8,7 +8,7 @@
   <link rel="preload" href="static/vendor/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="static/app.css">
   <script>
-    // Saved theme before first paint (default light; falls back to the graph2web choice)
+    // Saved theme before first paint (default light; falls back to the theme saved by the old graph2web app)
     document.documentElement.dataset.theme =
       (localStorage.getItem("webdft.theme") || localStorage.getItem("graph2web.theme")) === "dark" ? "dark" : "light";
   </script>
@@ -411,7 +411,7 @@
     <form id="new-case-form" novalidate>
       <h2 id="new-case-title">New case</h2>
       <p class="hint">Upload a Plaso timeline CSV (same columns as <code>sample.csv</code>). It is mapped to a graph;
-        anomaly detection and event reconstruction are run afterwards from <strong>Analysis</strong> in graph2web.</p>
+        anomaly detection and event reconstruction are run afterwards from <strong>Analysis</strong>.</p>
       <label>Timeline CSV<input id="nc-file" type="file" accept=".csv,text/csv" required></label>
       <label>Case name<input id="nc-name" type="text" required autocomplete="off" spellcheck="false" placeholder="e.g. sample"></label>
       <p id="nc-target" class="nc-target"></p>

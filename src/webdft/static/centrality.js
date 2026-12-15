@@ -1,5 +1,5 @@
-/* Node centrality for webdft (Analysis > Centrality ranking), the same metrics as
- * graph2web/static/centrality.js but on typed arrays, run in a Web Worker:
+/* Node centrality for webdft (Analysis > Centrality ranking), on typed arrays,
+ * run in a Web Worker:
  *   degree       distinct neighbors
  *   betweenness  Brandes 2001 (unweighted BFS), undirected; above EXACT_LIMIT
  *                nodes Brandes with SAMPLES source nodes picked by a seeded

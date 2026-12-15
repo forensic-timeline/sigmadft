@@ -7,7 +7,7 @@
 // by node index, and cached.
 "use strict";
 
-// Same colors as THEMES / LABEL_SLOT in graph2web/static/app.js
+// Colors per theme: 8-slot categorical palette, the same slot per label in both themes
 const THEMES = {
   light: { palette: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
            other: "#898781", edge: "#c3c2b7", canvas: "#fcfcfb", ink: "#0b0b0b" },
@@ -18,7 +18,7 @@ const LABEL_SLOT = { HTTPRequest: 0, AuthEvent: 1, SystemEvent: 2, IPAddress: 3,
                      User: 4, Page: 5, HighLevelEvent: 6, UserAgent: 7 };
 const FLAG = { detected: 1, anomaly: 2, unrecognized: 4 };
 // Large case: layout starts without the sequence/containment relationships and
-// without drawing relationships (as "Actor network only" in graph2web)
+// without drawing relationships
 const LARGE_NODES = 100000;
 const NOT_ACTOR = new Set(["NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE"]);
 // cosmos.gl computes the link force per node in one GPU pass over its links:
@@ -92,7 +92,7 @@ function setStatus(text, error = false) {
 }
 function shorten(s, n) { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
-// Same names as fullCaption in graph2web/static/app.js
+// Main label of a node = first of LABEL_ORDER it has; names as in fullCaption
 const LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
                      "User", "Page", "UserAgent", "Service", "LogFile", "Event"];
 function primaryLabel(labels) { return LABEL_ORDER.find((l) => labels.includes(l)) || labels[0] || "Node"; }
@@ -585,7 +585,7 @@ function draw() {
     onPointMouseOver: (i) => { state.hoverIdx = i; showTooltip(i); },
     onPointMouseOut: () => { state.hoverIdx = null; hideTooltip(); },
     onPointClick: (i, _pos, e) => { if (!state.justDragged && !(e && (e.ctrlKey || e.metaKey))) select(i); },
-    // Drag a node (as graph2web): the camera does not move, the layout keeps
+    // Drag a node: the camera does not move, the layout keeps
     // running, and the dragged node is pinned (double-click unpins it)
     enableDrag: true,
     onDragStart: (e) => { state.drag = startGroupDrag(state.hoverIdx, e); hideTooltip(); },
@@ -901,7 +901,7 @@ function applyFiltersNow() {
   renderViewBanner();
 }
 
-// Active filter bar under the top bar (as graph2web): one chip per filter,
+// Active filter bar under the top bar: one chip per filter,
 // x removes it; "Clear all" from two chips; "None active" without filters
 function renderChips() {
   const s = state.s, chips = [];   // [kind, value, chip kind, chip value, title, swatch color]
@@ -1266,9 +1266,8 @@ function bindRotation() {
 }
 
 // ---------------------------------------------------------------- analysis
-// Floating "Analysis" button (as graph2web): case facts + steps. Stage 1:
-// anomaly detection (SigmaDFT, graph2web's case pipeline as a job on the
-// server). When it ends the case is opened again (new structure: :Detected,
+// Floating "Analysis" button: case facts + steps. Anomaly detection and
+// event reconstruction run on the server as jobs (cases.py). When it ends the case is opened again (new structure: :Detected,
 // anomaly flags) and colored by anomaly.
 
 const analysis = { info: null, job: null, busy: false, token: 0, levels: null, levelsKey: null, checked: null };
@@ -1479,14 +1478,14 @@ function renderReconstruct(detected, busy) {
 
 // ---------------------------------------------------------------- layouts
 // Graph panel > Layout: Force-directed (cosmos.gl's GPU simulation, as before),
-// Hierarchical, Circular, Spectral and Dimension reduction (PivotMDS) (static/layouts.js, the rules of graph2web, in a
+// Hierarchical, Circular, Spectral and Dimension reduction (PivotMDS) (static/layouts.js, in a
 // Web Worker). A static layout is computed on the shown nodes and relationships
 // (hub relationships included), the simulation is paused, cosmos.gl animates
 // the nodes to their place (case <= LARGE_NODES) and the view is fitted.
 // The force positions are kept when leaving Force-directed and given back when
 // coming back, without running the simulation again. Run layout = compute the
 // static layout again (after a filter change, another BFS root). Dragging in a
-// static layout moves a node for the moment only (no pin), as graph2web.
+// static layout moves a node for the moment only (no pin).
 
 const LAYOUT_NAMES = { force: "Force-directed", hierarchical: "Hierarchical", circular: "Circular",
                        spectral: "Spectral", reduction: "Dimension reduction" };
@@ -1717,7 +1716,7 @@ function bindLayouts() {
 }
 
 // ---- views: a part of the graph shown on its own (banner + Back to full graph).
-// "hles" = high-level event chain (as graph2web): only the HLE nodes and their
+// "hles" = high-level event chain: only the HLE nodes and their
 // FOLLOWED_BY, laid out again; the other filters (time, keyword) still apply.
 async function setView(view) {
   if (!state.s || !state.times || state.view === view) return;
@@ -1928,7 +1927,7 @@ function bindAnalysis() {
 }
 
 // ---------------------------------------------------------------- timeline
-// Drawer under the status bar (as graph2web): the Event nodes shown in the
+// Drawer under the status bar: the Event nodes shown in the
 // graph (all filters), 100 rows a page, in the SigmaDFT output format
 // (pipeline.FIELDS). Order: the row of the detection output once detected
 // (times pos), before that time then event_id. The rows of a page come from
@@ -2232,7 +2231,7 @@ async function downloadTimeline() {
 function bindTimeline() {
   $("btn-timeline").addEventListener("click", () => setTimelineOpen(!timelineOpen()));
   for (const b of document.querySelectorAll("#tl-tabs [role=tab]")) b.addEventListener("click", () => {
-    if (timelineOpen() && state.tl.tab === b.dataset.tab) setTimelineOpen(false);   // as graph2web: the open tab closes the drawer
+    if (timelineOpen() && state.tl.tab === b.dataset.tab) setTimelineOpen(false);   // the open tab closes the drawer
     else showTimelineTab(b.dataset.tab);
   });
   $("btn-tl-close-a").addEventListener("click", closeActorTab);
@@ -2262,7 +2261,7 @@ function bindTimeline() {
 }
 
 // ---------------------------------------------------------------- actor profile
-// Analysis "Actor profile" (as graph2web): what each IP address and user did,
+// Analysis "Actor profile": what each IP address and user did,
 // from the shown graph (all filters). Actor = IP via REQUEST / CONNECT, user via
 // PERFORMED (as timeline2graphdft); targets = users reached by RUN_AS /
 // RELATED_TO from its events; linked actors = other IPs / users of the same
@@ -2582,7 +2581,7 @@ async function downloadActors() {
 }
 
 // ---------------------------------------------------------------- community detection
-// Analysis "Community detection" (graph2web: the Community color mode): groups of
+// Analysis "Community detection": groups of
 // nodes more linked to each other than to the rest, by Louvain or Leiden, on the
 // shown nodes and relationships (minus NEXT, FOLLOWED_BY, CONTAINS, FROM_FILE with
 // "Actor network only"), in a Web Worker (static/communities.js). Communities are
@@ -2760,7 +2759,7 @@ function bindCommunity() {
 }
 
 // ---------------------------------------------------------------- event path
-// Analysis "Event path" (graph2web: Attack path): every shortest path between a
+// Analysis "Event path": every shortest path between a
 // start and an end node in the shown graph, read as undirected (an IP REQUESTs an
 // event that a user is RELATED_TO). "Actor network only" ignores NEXT,
 // FOLLOWED_BY, CONTAINS, FROM_FILE; "Through anomaly events only" lets only
@@ -2972,7 +2971,7 @@ function bindPath() {
 }
 
 // ---------------------------------------------------------------- centrality ranking
-// Analysis "Centrality ranking" (as graph2web): degree, betweenness, PageRank and
+// Analysis "Centrality ranking": degree, betweenness, PageRank and
 // harmonic closeness of the shown nodes, on the shown relationships (minus NEXT,
 // FOLLOWED_BY, CONTAINS, FROM_FILE with "Actor network only"), read as an
 // undirected simple graph. Computed in a Web Worker (static/centrality.js): exact
@@ -4044,8 +4043,8 @@ async function exportPng() {
   setStatus(`Saved ${name} (${out.width} × ${out.height} px).`);
 }
 
-// ---- SVG / PDF: the picture is drawn again as vector shapes (static/graphimage.js,
-// shared with graph2web) from the positions, sizes and colors cosmos.gl uses. Every
+// ---- SVG / PDF: the picture is drawn again as vector shapes (static/graphimage.js)
+// from the positions, sizes and colors cosmos.gl uses. Every
 // node, relationship and label is one element of the file, so big pictures are
 // refused above a limit the user can change (xg.limit, default VECTOR_LIMIT).
 
@@ -4491,13 +4490,12 @@ function bind() {
   });
 }
 
-// ?case=<db>: the case is fixed (graph2web's "Full graph" button opens this page
-// under /overview/ that way); no case picker, the case name is plain text.
+// ?case=<db>: the case is fixed (a link can open one case this way); no case
+// picker, the case name is plain text.
 // ---------------------------------------------------------------- settings
 // Gear in the top bar = Settings dialog: Database (connection dialog) and Theme,
-// as graph2web. The password never comes to the browser; a change applies until
-// the server restarts. Inside graph2web (Full graph) the connection is
-// graph2web's own, so a change applies to both.
+// The password never comes to the browser; a change applies until the server
+// restarts.
 
 function hostOf(uri) { return String(uri).replace(/^[a-z+]+:\/\//i, ""); }
 
@@ -4572,12 +4570,12 @@ function bindSettings() {
 // ---------------------------------------------------------------- new case
 // Choose a case > New case…: the CSV is sent as the raw request body (progress
 // shown), the server creates sigmadft-<slug> and imports the graph in a job
-// (graph2web's case pipeline), then the new case opens. Analysis (detection,
-// reconstruction) stays in graph2web.
+// (cases.py), then the new case opens. Anomaly detection and event
+// reconstruction are run afterwards from Analysis.
 
 const PLASO_HEADER = "datetime,timestamp_desc,source,source_long,message,parser,display_name,tag";
 
-// Same rule as graph2web/cases.py case_slug (file name and database name)
+// Same rule as cases.py case_slug (file name and database name)
 function caseSlug(name) {
   return name.trim().replace(/\.csv$/i, "").toLowerCase().replace(/[^a-z0-9.]+/g, "-")
     .replace(/^[-.]+|[-.]+$/g, "").replace(/-{2,}/g, "-").slice(0, 54).replace(/[-.]+$/, "");
@@ -4694,7 +4692,7 @@ async function submitNewCase() {
     hideLoader();
     await openCase(res.db);
     setStatus(`${res.db}: ${(job.result && job.result.summary) || "imported"} as a new case. ` +
-              "Anomaly detection and event reconstruction run from Analysis in graph2web.");
+              "Anomaly detection and event reconstruction run from Analysis.");
   } catch (e) {
     hideLoader();
     setStatus(`New case ${res.db}: ${e.message}`, true);

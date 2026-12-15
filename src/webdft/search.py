@@ -7,8 +7,7 @@ so the server keeps a text index on disk, built once per case structure:
 
     <db>.text      one lowercase line per node (in structure node order):
                    full name ("lle <event_id>: <type>", "hle <hle_id>: <type>")
-                   + every property value, as in graph2web's keyword filter
-                   (nodeText = fullCaption + caption + property values)
+                   + every property value (fullCaption in static/app.js)
     <db>.text.idx  uint64 offset[n + 1]: node i = text[offset[i]:offset[i+1]]
     <db>.text.json {"built_at": <structure built_at>, "nodes", "bytes", "build_seconds"}
                    written last: the index is valid only when it matches
@@ -35,7 +34,7 @@ CHUNK = 50000
 MAX_KEYWORDS = 10
 MAX_KEYWORD_LEN = 200
 
-# Text of node n, as graph2web's nodeText: full name + every property value
+# Text of node n: full name + every property value
 _CAPTION = ("CASE WHEN n:HighLevelEvent THEN 'hle ' + toString(n.hle_id) + ': ' + coalesce(toString(n.type), '') "
             "WHEN n.event_id IS NOT NULL THEN 'lle ' + toString(n.event_id) + ': ' + "
             "CASE WHEN coalesce(toString(n.sigmadft_type), '') <> '' THEN toString(n.sigmadft_type) "

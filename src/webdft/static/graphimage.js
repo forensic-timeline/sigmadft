@@ -435,7 +435,7 @@
       null,   // content stream, written as bytes below
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-      `<< /Title ${infoText(title)} /Subject ${infoText(subject)} /Creator (SigmaDFT) /Producer (SigmaDFT graph2web) /CreationDate (${stamp}) >>`,
+      `<< /Title ${infoText(title)} /Subject ${infoText(subject)} /Creator (SigmaDFT) /Producer (SigmaDFT webdft) /CreationDate (${stamp}) >>`,
     ];
     const parts = [latin1("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")];
     let offset = parts[0].length;

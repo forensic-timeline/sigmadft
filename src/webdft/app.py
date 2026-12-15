@@ -4,10 +4,9 @@
 
 Browsing opens every Neo4j session with READ access, and only databases named
 'sigmadft-*' are reachable (timeline2graphdft.config.check_database_name). The
-only write is New case (upload + import, from this machine only), done by the
-case pipeline of graph2web (graph2web.cases: same code, same job registry when
-webdft runs inside graph2web). Detection, reconstruction and delete stay in
-graph2web for now.
+writes (from this machine only) are the case pipeline in cases.py: New case
+(upload + import), anomaly detection, event reconstruction and Delete case,
+each run as a background job.
 
 Data model: the browser gets the whole graph as the compact binary structure
 (structure.py: per node its main label and flags, per relationship its ends
@@ -69,9 +68,8 @@ def _apply_local(conn: Dict[str, str], drv) -> None:
         old.close()
 
 
-# Mounted in graph2web (Full graph), graph2web owns the connection: it replaces
-# driver, connection (current settings) and apply_connection, so a change made
-# in either app applies to both.
+# Current connection settings and how a new one is applied (Settings >
+# Database); kept as replaceable hooks for an app that embeds webdft.
 connection: Callable[[], Dict[str, str]] = lambda: dict(_conn)
 apply_connection: Callable[[Dict[str, str], Any], None] = _apply_local
 
@@ -163,7 +161,7 @@ def cases() -> List[Dict[str, Any]]:
 
 # ---------------------------------------------------------------- connection (Settings > Database)
 
-# ---------------------------------------------------------------- Analysis (graph2web's case pipeline)
+# ---------------------------------------------------------------- Analysis (case pipeline, cases.py)
 
 @app.get("/api/case")
 def case_info(db: str = Query(...)) -> Dict[str, Any]:
@@ -314,7 +312,7 @@ async def create_case(request: Request, name: str = Query(...), decode: bool = Q
                       overwrite: bool = Query(False)) -> Dict[str, Any]:
     """New case from a Plaso CSV sent as the raw request body: saved as
     dataset/uploads/<name>.csv, database sigmadft-<name> created, import job
-    started (graph only; analysis runs in graph2web). Returns {db, job}."""
+    started (graph only; analysis runs afterwards from Analysis). Returns {db, job}."""
     _local_only(request)
     try:
         job = await _cases.upload(name, decode, request.stream(), overwrite)
@@ -410,7 +408,7 @@ def graph_attrs(db: str = Query(...), built_at: str = Query(...)) -> Response:
 # ---------------------------------------------------------------- timeline + export
 # Rows in the SigmaDFT output format (pipeline.FIELDS): once detected the row of
 # the detection output (read by offset), before that the "-" row built from the
-# Event node (graph2web.cases: the same code as graph2web's timeline).
+# Event node (cases.py: Cases.timeline).
 
 TIMELINE_MAX = 5000
 EXPORT_CHUNK = 5000

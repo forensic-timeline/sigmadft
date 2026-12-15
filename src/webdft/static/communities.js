@@ -5,8 +5,7 @@
  *             the communities into nodes, repeated until nothing moves
  *   leiden    Traag, Waltman & van Eck 2019: local moving, refinement (greedy
  *             variant: a node joins the well-connected refined community with
- *             the largest gain), aggregation of the refined partition; the same
- *             algorithm as graph2web/static/communities.js
+ *             the largest gain), aggregation of the refined partition
  *   labelprop Raghavan, Albert & Kumara 2007, asynchronous, seeded tie breaks, max 30 passes
  *   infomap   Rosvall & Bergstrom 2008, two-level map equation on the directed graph
  *             (PageRank flow, teleportation 0.15, unrecorded), 1-5 trials
@@ -320,8 +319,7 @@
   // nodes between modules while the codelength drops, aggregation of the
   // modules into nodes, then fine tuning (start again from the nodes with the
   // modules found) while the codelength drops; 1-5 trials (fewer on large
-  // graphs), the shortest codelength wins. The algorithm of
-  // graph2web/static/communities.js, on typed arrays (out-links as CSR).
+  // graphs), the shortest codelength wins. On typed arrays (out-links as CSR).
   const plogp = (x) => (x > 0 ? x * Math.log2(x) : 0);
 
   // Directed weighted simple graph as CSR: out-links of v = to/w[off[v] .. off[v + 1])

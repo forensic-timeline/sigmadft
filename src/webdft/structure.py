@@ -52,7 +52,7 @@ from sigmadft.pipeline import RULE_LEVELS, UNRECOGNIZED, event_level
 
 MAGIC = b"SDGS"
 VERSION = 1
-# Same order as LABEL_ORDER in graph2web/static/app.js (main label of a node)
+# Same order as LABEL_ORDER in static/app.js (main label of a node)
 LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
                "User", "Page", "UserAgent", "Service", "LogFile", "Event"]
 FLAG_DETECTED, FLAG_ANOMALY, FLAG_UNRECOGNIZED = 1, 2, 4

@@ -1,5 +1,5 @@
-/* Graph layouts for webdft beside cosmos.gl's GPU force simulation, the same
- * rules as graph2web/static/layouts.js but on typed arrays, run in a Web Worker:
+/* Graph layouts for webdft beside cosmos.gl's GPU force simulation, on typed
+ * arrays, run in a Web Worker:
  *   hierarchical  Sugiyama style: layering -> barycenter crossing reduction -> coordinates
  *                 layering "role"  high-level events -> actors (IP, User) -> events -> other
  *                          "bfs"   distance from a root (the selected node, else the most

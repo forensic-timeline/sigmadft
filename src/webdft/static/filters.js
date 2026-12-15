@@ -1,13 +1,13 @@
 // webdft filters: pure functions on the typed arrays of the case structure
 // (no DOM, no cosmos.gl), so they also run headless (node) for tests.
 //
-// Rules are the same as graph2web's time + label filters:
+// Rules:
 //   - an Event is in the time range if its timestamp is in [from, to];
 //   - a HighLevelEvent if [timestamp_min, timestamp_max] overlaps [from, to];
 //   - a node without time (IP, User, Page, ...) if it is linked to at least
 //     one Event in the range (judged on time only, not on the label filter);
 //   - the label filter hides every node whose main label is unchecked;
-//   - keyword filter (graph2web computeKeywordHidden): a node matches when its
+//   - keyword filter: a node matches when its
 //     text contains every keyword (the server says which, /api/search); an
 //     Event is shown if it matches or is linked to a matching node that is
 //     neither an Event nor a HighLevelEvent; any other node if it matches or is

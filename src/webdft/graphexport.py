@@ -8,7 +8,7 @@ colors, analysis results) but holds no properties; the server holds the
 properties (Neo4j) and the structure cache. So the browser sends one binary
 request (parse_request) with the exported node and relationship indexes of the
 structure plus per-node analysis columns, and the server writes the file in
-the same layout as graph2web/static/graphml.js and gexf.js:
+this layout:
 
   * node id = Neo4j id(); attributes label (the page's node name), labels
     (:A:B, as apoc), node_type (main label), every Neo4j property (a name the
@@ -55,7 +55,7 @@ BATCH = 10000
 TYPECODES = {"u8": "B", "i32": "i", "u32": "I", "f32": "f", "f64": "d"}
 LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
                "User", "Page", "UserAgent", "Service", "LogFile", "Event"]
-# Names used by the export itself (as GRAPHML_RESERVED in graph2web/static/app.js)
+# Names used by the export itself (a Neo4j property with one of these names is written neo4j_<name>)
 RESERVED = {"label", "labels", "node_type", "shown", "x", "y", "size", "color", "r", "g", "b",
             "anomaly", "detected", "community", "degree", "degree_norm", "betweenness", "betweenness_norm",
             "pagerank", "closeness", "closeness_norm"}
