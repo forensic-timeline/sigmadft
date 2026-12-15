@@ -14,7 +14,8 @@
  * All but Infomap read the graph as undirected; parallel relationships add weight 1 each, self loops
  * are ignored. Deterministic (fixed seed). Modularity = Newman, resolution 1.
  * Input: n, src, dst (Uint32Array, compact node indexes 0..n-1), algo, resolution.
- * Output: memb (Int32Array, community 0.. in order of first node), count, modularity.
+ * Output: memb (Int32Array, community 0.. in order of first node), count, modularity,
+ * inside (distinct linked node pairs inside each community).
  */
 (function (root) {
   "use strict";
@@ -540,7 +541,19 @@
     else if (algo === "components") ({ memb, detail } = components(G));
     else if (algo === "infomap") ({ memb, detail } = infomap(n, src, dst, progress));
     else throw new Error(`Unknown community algorithm: ${algo}`);
-    return { memb, count: maxOf(memb) + 1, modularity: modularity(G, memb), nodes: n, relationships: G.nb.length / 2, detail };
+    const count = maxOf(memb) + 1;
+    return { memb, count, modularity: modularity(G, memb), nodes: n, relationships: G.nb.length / 2, detail,
+             inside: insidePairs(G, memb, count) };
+  }
+
+  // Number of distinct linked node pairs inside each community (for its density)
+  function insidePairs(G, memb, count) {
+    const inside = new Float64Array(Math.max(count, 0));
+    for (let v = 0; v < G.n; v++) {
+      const c = memb[v];
+      for (let q = G.off[v]; q < G.off[v + 1]; q++) if (G.nb[q] > v && memb[G.nb[q]] === c) inside[c]++;
+    }
+    return inside;
   }
 
   root.WebCommunities = { compute, undirected, modularity };
@@ -550,7 +563,7 @@
       const { n, src, dst, algo, resolution, token } = e.data;
       try {
         const r = compute(algo, n, src, dst, { resolution }, (level, size) => root.postMessage({ token, level, size }));
-        root.postMessage({ token, result: r }, [r.memb.buffer]);
+        root.postMessage({ token, result: r }, [r.memb.buffer, r.inside.buffer]);
       } catch (err) {
         root.postMessage({ token, error: String((err && err.message) || err) });
       }

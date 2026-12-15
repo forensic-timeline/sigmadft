@@ -808,8 +808,8 @@ function renderColorLegend() {
   }
   $("color-legend-total").textContent = `${fmt(n)} nodes`;
   $("btn-legend").title = `${state.colorMode === "anomaly" ? "Anomaly" : state.colorMode === "community" ? "Community" : "Label"} colors: show or hide the legend`;
-  $("color-legend-list").innerHTML = rows.map(([name, color, c, node]) =>
-    `<li${node >= 0 ? ` data-node="${node}" title="Select the hub: ${esc(name)}"` : ""}><span class="sw" style="background:${color}"></span><span title="${esc(name)}">${esc(name)}</span>` +
+  $("color-legend-list").innerHTML = rows.map(([name, color, c, node, tip]) =>
+    `<li${node >= 0 ? ` data-node="${node}" title="${esc(tip || `Select the hub: ${name}`)}"` : ""}><span class="sw" style="background:${color}"></span><span${node >= 0 ? "" : ` title="${esc(name)}"`}>${esc(name)}</span>` +
     `<span class="n">${fmt(c)}</span></li>`).join("");
   $("color-legend-list").hidden = !open;
   $("btn-legend").setAttribute("aria-expanded", String(open));
@@ -1306,6 +1306,69 @@ async function loadCaseInfo() {
   }
 }
 
+// ---- density and average degree of a graph (Analysis > case facts, communities).
+// Read as undirected and simple, like the other analyses: a pair of nodes counts
+// once however many relationships link it, self loops are ignored.
+// density = links / (n(n-1)/2), average degree = 2 links / n.
+const DENSITY_HELP = "How many of all the possible links between nodes are there: 0 = none, 1 = every node linked to every other.";
+const AVG_DEGREE_HELP = "How many other nodes a node is linked to, on average.";
+const densityCache = { key: null, value: null, shownKey: null, shown: null };
+
+function densityOf(n, links) {
+  return { density: n > 1 ? links / (n * (n - 1) / 2) : 0, avg: n ? 2 * links / n : 0 };
+}
+
+const plural = (k, word) => `${fmt(k)} ${word}${k === 1 ? "" : "s"}`;
+
+function fmtDensity(d) {
+  return !d ? "0" : d >= 0.001 ? d.toFixed(4) : d.toExponential(2);
+}
+
+// Distinct node pairs among the relationships that pass ok(i)
+function distinctPairs(ok) {
+  const s = state.s;
+  let raw = 0;
+  for (let i = 0; i < s.m; i++) if (ok(i)) raw++;
+  const keys = new Float64Array(raw);
+  let k = 0;
+  for (let i = 0; i < s.m; i++) {
+    if (!ok(i)) continue;
+    const a = s.src[i], b = s.dst[i];
+    if (a !== b) keys[k++] = a < b ? a * s.n + b : b * s.n + a;
+  }
+  const sorted = keys.subarray(0, k).sort();
+  let pairs = 0;
+  for (let q = 0; q < sorted.length; q++) if (q === 0 || sorted[q] !== sorted[q - 1]) pairs++;
+  return { raw, pairs };
+}
+
+function caseDensity() {
+  const s = state.s, key = `${state.db}|${s.meta.built_at}`;
+  if (densityCache.key !== key) {
+    const { pairs } = distinctPairs(() => true);
+    densityCache.key = key;
+    densityCache.value = { n: s.n, links: pairs, ...densityOf(s.n, pairs) };
+  }
+  return densityCache.value;
+}
+
+// The shown graph (filters and view), only while the Analysis panel is open
+function shownDensity() {
+  const s = state.s;
+  if (!state.visible && state.view == null && state.shownTypes.size === s.meta.rel_types.length) return null;
+  if (!analysisOpen()) return densityCache.shown;
+  const n = state.shownN ?? shownNodeCount(), ok = shownEdgeFn();
+  let raw = 0;
+  for (let i = 0; i < s.m; i++) if (ok(i)) raw++;
+  const key = `${state.db}|${s.meta.built_at}|${n}|${raw}|${state.view}|${[...state.shownTypes].sort().join(",")}`;
+  if (densityCache.shownKey !== key) {
+    const { pairs } = distinctPairs(ok);
+    densityCache.shownKey = key;
+    densityCache.shown = { n, raw, links: pairs, ...densityOf(n, pairs) };
+  }
+  return densityCache.shown;
+}
+
 function renderAnalysis(error = "") {
   $("analysis-float").hidden = !state.db;
   if (!state.db) return;
@@ -1317,8 +1380,16 @@ function renderAnalysis(error = "") {
     facts.push(["File", file || "-"], ["Rows", info.rows != null ? fmt(info.rows) : "-"],
                ["Decode", info.decode ? "yes" : "no"], ["Imported", shortTime(info.imported_at)]);
   }
-  if (state.s) facts.push(["Nodes", fmt(state.s.n)], ["Relationships", fmt(state.s.m)]);
-  $("case-facts").innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  if (state.s) {
+    const whole = caseDensity(), shown = shownDensity();
+    facts.push(["Nodes", fmt(state.s.n)], ["Relationships", fmt(state.s.m)],
+               ["Density", fmtDensity(whole.density), DENSITY_HELP], ["Average degree", whole.avg.toFixed(2), AVG_DEGREE_HELP]);
+    if (shown && (shown.n !== state.s.n || shown.raw !== state.s.m))
+      facts.push(["Shown graph", `${fmt(shown.n)} nodes, ${fmt(shown.raw)} relationships, density ${fmtDensity(shown.density)}, ` +
+                                 `average degree ${shown.avg.toFixed(2)}`, "The same measures for the nodes and relationships shown now."]);
+  }
+  $("case-facts").innerHTML = facts.map(([k, v, tip]) =>
+    `<dt${tip ? ` title="${esc(tip)}" class="has-tip"` : ""}>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
   const detected = stage === "detected" || stage === "reconstructed";
   $("step-detect").classList.toggle("done", detected && !analysis.busy);
   const busy = analysis.busy || !!(analysis.job && analysis.job.status === "running");
@@ -2589,7 +2660,8 @@ function runCommunities() {
     }
     await fetchProps([...hubs].filter((i) => i >= 0)).catch(() => {});
     comm.result = { db, built, signature, algo, resolution, actorOnly, memb, count: r.count, modularity: r.modularity, detail: r.detail || "",
-                    nodes: r.nodes, relationships: r.relationships, sizes: order.map((c) => size[c]), hubs,
+                    nodes: r.nodes, relationships: r.relationships, sizes: order.map((c) => size[c]),
+                    inside: order.map((c) => r.inside[c]), hubs,
                     ms: Math.round(performance.now() - t0) };
     comm.busy = false;
     setStatus(`Community detection (${algoName(algo)}): ${fmt(r.count)} communities, modularity ${r.modularity.toFixed(3)}, ${secs(comm.result.ms)}.`);
@@ -2652,7 +2724,10 @@ function communityLegend() {
   for (let c = 0; c < r.hubs.length; c++) {
     if (!shown[c]) continue;
     const h = r.hubs[c];
-    rows.push([`C${c + 1} · ${h >= 0 ? caption(h) : ""}`, T.palette[c], shown[c], h]);
+    const name = `C${c + 1} · ${h >= 0 ? caption(h) : ""}`, k = r.sizes[c], d = densityOf(k, r.inside[c]);
+    rows.push([name, T.palette[c], shown[c], h,
+      `${name}: ${plural(k, "node")}, ${plural(r.inside[c], "link")} inside` +
+      (k > 1 ? `, density ${fmtDensity(d.density)}, average degree ${d.avg.toFixed(2)}` : "") + ". Click to select the hub."]);
   }
   if (others) rows.push([`Other communities (${fmt(r.count - COMM_COLORS)})`, T.other, others, -1]);
   if (out) rows.push(["Not in the last run", `${T.other}55`, out, -1]);
