@@ -263,7 +263,11 @@ async function loadCases() {
     if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
     state.cases = body;
   } catch (e) {
-    list.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    // the Neo4j server is not reachable or refuses the login: say where to change it
+    list.innerHTML = `<div class="conn-error"><p class="error">${esc(e.message)}</p>`
+      + `<p class="muted">Start Neo4j, or change the connection in Settings &gt; Database.</p>`
+      + `<button type="button" id="btn-case-conn">Change connection…</button></div>`;
+    $("btn-case-conn").addEventListener("click", openDbDialog);
     return;
   }
   const want = state.db || localStorage.getItem("webdft.db");
@@ -323,7 +327,7 @@ function askDeleteCase(label, db) {
 
 function openCasePicker() {
   if (LOCKED_CASE) return;
-  $("case-dialog").showModal();
+  if (!$("case-dialog").open) $("case-dialog").showModal();
   loadCases();
 }
 
@@ -4499,14 +4503,20 @@ function bind() {
 
 function hostOf(uri) { return String(uri).replace(/^[a-z+]+:\/\//i, ""); }
 
+// Current connection settings (no password), from the server
+async function fetchConnection() {
+  const res = await fetch("api/connection");
+  const c = await res.json();
+  if (!res.ok) throw new Error(c.detail || `HTTP ${res.status}`);
+  state.connection = c;
+  return c;
+}
+
 async function openSettings() {
   $("settings-db-sub").textContent = "…";
   $("settings-dialog").showModal();
   try {
-    const res = await fetch("api/connection");
-    const c = await res.json();
-    if (!res.ok) throw new Error(c.detail || `HTTP ${res.status}`);
-    state.connection = c;
+    const c = await fetchConnection();
     $("settings-db-sub").textContent = `${c.user}@${hostOf(c.uri)}`;
   } catch (e) {
     $("settings-db-sub").textContent = "unknown";
@@ -4518,7 +4528,9 @@ function dbResult(text, kind = "") {
   $("db-result").className = `db-result ${kind}`;
 }
 
-function openDbDialog() {
+// Settings > Database, also from the "Change connection…" button of Choose a case
+async function openDbDialog() {
+  if (!state.connection) await fetchConnection().catch(() => null);
   const c = state.connection || {};
   $("settings-dialog").close();
   $("db-uri").value = c.uri || "";
