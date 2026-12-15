@@ -336,7 +336,9 @@ def write_rows_csv(rows: Dict[str, Dict], target, grouped: bool = False) -> None
 
 
 def write_timeline(timeline: HighLevelTimeline, path: str, grouped: bool = False) -> None:
-    """Write a timeline as .json or .csv (chosen from the extension)."""
+    """Write a timeline as .json or .csv (chosen from the extension). The folder
+    of path is created if it does not exist yet."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     rows = timeline_rows(timeline, grouped)
     if Path(path).suffix.lower() == ".csv":
         write_rows_csv(rows, path, grouped)
