@@ -20,6 +20,10 @@ SigmaDFT is a Python package that analyzes digital forensics timelines using YAM
 
 - Anaconda or Miniconda
 - Git
+- [Neo4j](https://neo4j.com/download/) 5, only for the log graph (`timeline2graphdft`)
+  and the web app (`webdft`). Each case is stored in its own database, so the
+  server must support multiple databases (Enterprise edition, e.g. the local
+  instance of Neo4j Desktop).
 
 ## Installation
 
@@ -33,25 +37,104 @@ conda create --name sigmadft python=3.12
 conda activate sigmadft
 ```
 
-### 2. Install SigmaDFT
+### 2. Get the Code and the Rules
+
+The rules are not part of this repository: `src/sigmadft/rules/` is ignored by
+git, except for the rule model (`Rule.py`, `__init__.py`).
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/sigmadft.git
+git clone https://github.com/forensic-timeline/sigmadft.git
 cd sigmadft
+```
 
-# Install the package
-pip install .
+The Atlas rules (rule source `atlas`, the default) come from
+[forensic-timeline/atlas](https://github.com/forensic-timeline/atlas). Clone it
+into `src/sigmadft/rules/atlas`, where SigmaDFT reads them from:
 
-# For development (editable install)
+```bash
+git clone https://github.com/forensic-timeline/atlas.git src/sigmadft/rules/atlas
+```
+
+The Sigma rules (rule source `sigma`, also used by `all`) are read from
+`src/sigmadft/rules/sigma/`. Pick the rule folders that fit your timeline from
+[SigmaHQ `rules/`](https://github.com/SigmaHQ/sigma/tree/master/rules), for
+example `linux` and `web` for Linux servers with web logs. Every `*.yml` file
+under `src/sigmadft/rules/sigma/` is loaded, in any subfolder.
+
+```bash
+# Download only the chosen folders of the SigmaHQ repository
+git clone --depth 1 --filter=blob:none --sparse https://github.com/SigmaHQ/sigma.git sigmahq
+git -C sigmahq sparse-checkout set rules/linux rules/web
+
+# Copy them into the Sigma rule folder
+mkdir -p src/sigmadft/rules/sigma
+cp -r sigmahq/rules/linux sigmahq/rules/web src/sigmadft/rules/sigma/
+```
+
+Without this folder only `-s atlas` works.
+
+### 3. Install SigmaDFT
+
+```bash
+# Editable install (recommended): changes to the code and to the rules
+# take effect without reinstalling
 pip install -e .
 ```
 
-### 3. Verify Installation
+A regular `pip install .` copies only the rules that are in `src/sigmadft/rules/`
+at install time, so install again after adding or changing rules.
+
+### 4. Optional: Log Graph and Web App
+
+`timeline2graphdft` (CSV timeline → Neo4j graph) and `webdft` (web app) live in
+`src/` next to `sigmadft` but are not installed as packages. They need extra
+libraries:
 
 ```bash
-# Check if package is installed
-pip list | grep sigmadft
+pip install neo4j fastapi uvicorn
+```
+
+They connect to `bolt://127.0.0.1:7687` as user `neo4j` by default. Set the
+connection with the environment variables `TIMELINE2GRAPHDFT_NEO4J_URI`,
+`TIMELINE2GRAPHDFT_NEO4J_USER` and `TIMELINE2GRAPHDFT_NEO4J_PASSWORD` (the web
+app can also change it in *Settings > Database*). On Windows use `127.0.0.1`,
+not `localhost`: `localhost` tries IPv6 first and every new connection waits
+about 2 seconds.
+
+Run them from the repository root with `src` on `PYTHONPATH`:
+
+```bash
+# Linux / macOS / Git Bash
+PYTHONPATH=src PYTHONUTF8=1 python -m webdft --port 8766
+```
+
+```powershell
+# Windows PowerShell
+$env:PYTHONPATH = "src"; $env:PYTHONUTF8 = "1"
+python -m webdft --port 8766
+```
+
+Then open http://127.0.0.1:8766. Only databases named `sigmadft-<name>` are used.
+
+### 5. Verify Installation
+
+SigmaDFT prints Unicode characters (such as ✓), so set `PYTHONUTF8=1`,
+especially on Windows.
+
+```bash
+# Linux / macOS / Git Bash
+export PYTHONUTF8=1
+```
+
+```powershell
+# Windows PowerShell
+$env:PYTHONUTF8 = "1"
+```
+
+```bash
+# Check if the package is installed (works on every OS)
+pip show sigmadft
 
 # Test the command
 sigmadft -h
