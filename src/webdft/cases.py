@@ -1,4 +1,4 @@
-# src/graph2web/cases.py
+# src/webdft/cases.py
 
 """Case pipeline for the web app: upload -> graph -> analysis -> export.
 

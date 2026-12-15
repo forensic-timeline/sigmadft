@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from timeline2graphdft import config
 import base64
 
-from graph2web.cases import Cases, CaseError, get_job, active_job, row_positions, _rows_by_id, _new_grouped_row
+from webdft.cases import Cases, CaseError, get_job, active_job, row_positions, _rows_by_id, _new_grouped_row
 from sigmadft import pipeline
 import csv
 import io
