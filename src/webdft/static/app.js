@@ -4539,7 +4539,6 @@ async function openDbDialog() {
   $("db-user").value = c.user || "";
   $("db-pass").value = "";
   $("db-pass").placeholder = c.has_password ? "Leave empty to keep the current password" : "Neo4j password";
-  $("db-prefix").textContent = `${c.database_prefix || "sigmadft-"}*`;
   dbResult("");
   $("db-dialog").showModal();
 }

@@ -525,10 +525,7 @@
   <dialog id="db-dialog" aria-labelledby="db-dialog-title">
     <form id="db-form" novalidate>
       <h2 id="db-dialog-title">Database connection</h2>
-      <p class="hint">Neo4j server where the cases are stored. Only databases named
-        <code id="db-prefix">sigmadft-*</code> are listed and used. <em>Save and reconnect</em> keeps it on this
-        computer in <code>db.json</code>, which is not shared with git. The environment variables
-        <code>TIMELINE2GRAPHDFT_NEO4J_URI</code>, <code>_USER</code> and <code>_PASSWORD</code> take priority over it.</p>
+      <p class="hint">Neo4j server where the cases are stored.</p>
       <label>URI<input id="db-uri" type="text" required autocomplete="off" spellcheck="false" placeholder="bolt://127.0.0.1:7687"></label>
       <label>Username<input id="db-user" type="text" required autocomplete="username" spellcheck="false"></label>
       <label>Password<input id="db-pass" type="password" autocomplete="current-password" placeholder="Leave empty to keep the current password"></label>
