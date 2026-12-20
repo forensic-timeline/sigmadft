@@ -9,11 +9,10 @@ __author__ = "Java Kanaya Prada"
 __email__ = "javakanaya@gmail.com"
 
 # Import main classes for easy access
-from .timelines.LowLevelTimeline import LowLevelTimeline
-from .timelines.HighLevelTimeline import HighLevelTimeline
-from .events.LowLevelEvent import LowLevelEvent
-from .events.HighLevelEvent import HighLevelEvent
-from .rules.Rule import Rule
+from .analyses.detection.low_timeline import LowLevelTimeline
+from .analyses.detection.rule import Rule
+from .core.events import HighLevelEvent, LowLevelEvent
+from .core.timeline import HighLevelTimeline
 
 __all__ = [
     "LowLevelTimeline",

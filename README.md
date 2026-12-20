@@ -12,6 +12,8 @@ SigmaDFT is a Python package that analyzes digital forensics timelines using YAM
 - **YAML Rules**: Use Sigma-like YAML rules for event detection  
 - **Multiple Rule Sources**: Choose between [Atlas](https://github.com/forensic-timeline/atlas) rules and [SigmaHQ](https://github.com/SigmaHQ/sigma) rules (or both) through pluggable rule adapters
 - **Event Reconstruction**: Convert low-level events to meaningful high-level events
+- **Log Graph and Web App**: Turn a timeline and its results into a Neo4j graph and explore whole cases in the browser (cosmos.gl)
+- **Analysis Plugins**: Every analysis (anomaly detection, event reconstruction, centrality, community detection, actor profile, event path) is a Python plugin, run from the web app or the command line
 - **Multiple Rule Types**: Support for web activity, authentication, system changes, and security events
 - **JSON / CSV Output**: Export results in structured JSON or CSV format
 - **Flexible Matching**: Support regex and keyword-based event matching
@@ -20,8 +22,8 @@ SigmaDFT is a Python package that analyzes digital forensics timelines using YAM
 
 - Anaconda or Miniconda
 - Git
-- [Neo4j](https://neo4j.com/download/) 5, only for the log graph (`timeline2graphdft`)
-  and the web app (`webdft`). Each case is stored in its own database, so the
+- [Neo4j](https://neo4j.com/download/) 5, only for the log graph (`sigmadft.graph`)
+  and the web app (`sigmadft.web`). Each case is stored in its own database, so the
   server must support multiple databases (Enterprise edition, e.g. the local
   instance of Neo4j Desktop).
 
@@ -40,7 +42,8 @@ conda activate sigmadft
 ### 2. Get the Code and the Rules
 
 The rules are not part of this repository: `src/sigmadft/rules/` is ignored by
-git, except for the rule model (`Rule.py`, `__init__.py`).
+git, except for its `__init__.py` (the rule model is in
+`src/sigmadft/analyses/detection/rule.py`).
 
 ```bash
 # Clone the repository
@@ -87,28 +90,30 @@ at install time, so install again after adding or changing rules.
 
 ### 4. Optional: Log Graph and Web App
 
-`timeline2graphdft` (CSV timeline → Neo4j graph) and `webdft` (web app) live in
-`src/` next to `sigmadft` but are not installed as packages. They need extra
-libraries:
+The log graph `sigmadft.graph` (CSV timeline → Neo4j graph) and the web app
+`sigmadft.web` are part of the `sigmadft` package and need extra libraries:
 
 ```bash
 pip install neo4j fastapi uvicorn
 ```
 
-Run them from the repository root with `src` on `PYTHONPATH`:
+Run the web app from the repository root (its `dataset/` and `results/` folders
+are used):
 
 ```bash
 # Linux / macOS / Git Bash
-PYTHONPATH=src PYTHONUTF8=1 python -m webdft --port 8766
+PYTHONUTF8=1 python -m sigmadft.web --port 8766
 ```
 
 ```powershell
 # Windows PowerShell
-$env:PYTHONPATH = "src"; $env:PYTHONUTF8 = "1"
-python -m webdft --port 8766
+$env:PYTHONUTF8 = "1"
+python -m sigmadft.web --port 8766
 ```
 
 Then open http://127.0.0.1:8766. Only databases named `sigmadft-<name>` are used.
+From the web app you can create a case from a CSV timeline (*New case…*), run the
+analyses (*Analysis*), and export the results.
 
 #### Neo4j Connection
 
@@ -132,7 +137,7 @@ in the table above (leave *Password* empty to keep the current one), click
 *Test connection* to check it, then *Save and reconnect*: the list of cases is
 loaded from the new server. The settings are saved in `db.json` at the
 project root (plain text, ignored by git), so they are kept after a restart and
-are also used by the `timeline2graphdft` command line. There is no default
+are also used by the `python -m sigmadft.graph` command line. There is no default
 password: on a new install the connection dialog opens by itself when Neo4j
 cannot be reached.
 
@@ -155,7 +160,7 @@ cp db.json.example db.json        # Windows: copy db.json.example db.json
 commit it. The web app writes the same file when you click *Save and
 reconnect*.
 
-**With environment variables** (also used by the `timeline2graphdft` command
+**With environment variables** (also used by the `python -m sigmadft.graph` command
 line; they take priority over `db.json`). Set them before starting the
 server:
 
@@ -228,20 +233,21 @@ sigmadft -i timeline.csv -o all_results.csv   -s all     # Atlas + SigmaHQ rules
 ### Rule Sources
 
 Rules live in `src/sigmadft/rules/`, one folder per source. Each source has a
-rule adapter (`src/sigmadft/adapters/`) that converts its rule format into the
+rule adapter (`src/sigmadft/analyses/detection/adapters/`) that converts its rule format into the
 internal SigmaDFT rule model, so the rest of the pipeline is the same for every
 source.
 
 | Source (`-s`) | Folder | Format | Output event |
 |---------------|--------|--------|--------------|
 | `atlas` (default) | `rules/atlas/rules/` | Native SigmaDFT format: `detection.keywords` (modifiers `re`, `all`), or several keyword groups `keywords_group_1`, `keywords_group_2`, ... combined by `condition` (`and`, `or`, `not`, parentheses), plus `high_level_event` (type, description template, extracted keys). | `type`, `description` and `keys` from `high_level_event`. |
-| `sigma` | `rules/sigma/` | Standard [Sigma](https://github.com/SigmaHQ/sigma-specification) rules, parsed with [pySigma](https://github.com/SigmaHQ/pySigma): field selections, modifiers (`contains`, `startswith`, `endswith`, `all`, `re`, `cidr`, `cased`, ...) and conditions (`and`, `or`, `not`, `1 of`, `all of`). | `type` = rule `title`, `description` = rule `description`, `category` = `logsource` category/service/product, no `keys`. |
+| `sigma` | `rules/sigma/` | Standard [Sigma](https://github.com/SigmaHQ/sigma-specification) rules, parsed with [pySigma](https://github.com/SigmaHQ/pySigma): field selections, modifiers (`contains`, `startswith`, `endswith`, `all`, `re`, `cidr`, `cased`, ...) and conditions (`and`, `or`, `not`, `1 of`, `all of`). | `type` = rule `title`, `description` = rule `description`, `category` = `logsource` category/service/product, generic `keys` chosen by the kind of log line (see below). |
 | `all` | both | Atlas and Sigma rules in a single run. | Both of the above, merged into one timeline. |
 
-**How Sigma rules are matched (loose field mapping).** A Plaso CSV row has no
-structured fields (`Image`, `CommandLine`, `c-useragent`, ...), so field names
-are ignored and every value is searched in the row text
-`"{timestamp_desc}-{source} {message} {source}-{source_long}-{parser}"`:
+**How Sigma rules are matched.** A Plaso CSV row has no structured fields
+(`Image`, `CommandLine`, `c-useragent`, ...), so in general field names are
+ignored and every value is searched in the row text
+`"{timestamp_desc}-{source} {message} {source}-{source_long}-{parser}"`
+(loose field mapping):
 
 - Matching is case-insensitive, as in Sigma (unless `|cased`).
 - Keywords (values without a field) are plain substring searches.
@@ -250,20 +256,34 @@ are ignored and every value is searched in the row text
 - `field: ''` and `field: null` cannot be checked from free text and never match.
 - `?` and `*` are Sigma wildcards; escape them (`\?`, `\*`) to match the literal character.
 
-Loose mapping lets every Sigma rule run on a Plaso timeline, but it can give
-false positives (e.g. user-agent rules that expect an exact value). Many Sigma
-rules (e.g. `process_creation`) also need log sources that a Plaso timeline
-usually does not contain.
+Two refinements reduce the false positives of loose matching:
+
+- **Log source gating**: rules for `proxy` / `webserver` logs are only matched
+  against web access log lines, rules for `sshd`, `syslog`, `auth` or `cron`
+  only against syslog lines, and host rules (`process_creation`, `file_event`,
+  `network_connection`, `auditd`) against every line except web access log lines.
+- **Web log fields**: on Apache access log lines, the known web fields
+  (`c-useragent`, `c-uri`, `c-uri-query`, `cs-method`, `sc-status`, `c-ip`,
+  `cs-referer`, ...) are matched against that part of the line only, with exact,
+  `startswith` and `endswith` working as in Sigma.
+
+The `keys` of a Sigma match are generic, chosen by the kind of log line: web
+access lines get `Request_URI`, `HTTP_Method`, `Source_IP`, `Response_Code` and
+`User_Agent`; auth / syslog lines get `Target_User`, `Source_IP` and `Service`;
+other lines get no keys.
+
+Many Sigma rules (e.g. `process_creation`) need log sources that a Plaso
+timeline usually does not contain.
 
 To add another rule source, create an adapter that subclasses
-`sigmadft.adapters.base.RuleAdapter` (set `name`, `rules_subdir`, implement
-`load()`) and register it in `ADAPTERS` in `sigmadft/adapters/__init__.py`; it
+`sigmadft.analyses.detection.adapters.base.RuleAdapter` (set `name`, `rules_subdir`, implement
+`load()`) and register it in `ADAPTERS` in `sigmadft/analyses/detection/adapters/__init__.py`; it
 then becomes available as a `-s` choice.
 
 ### Payload Decoding
 
 With `-d`/`--decode`, encoded payloads are decoded before rule matching
-(`src/sigmadft/utils/log_decoder.py`, following the logic of
+(`src/sigmadft/core/decoder.py`, following the logic of
 [reconsgat's `log_decoder.py`](https://github.com/forensic-timeline/reconsgat/blob/main/process/log_decoder.py)):
 
 - `base64_decode("...")` in any message.
@@ -291,6 +311,36 @@ sigmadft -i plaso_timeline.csv -o sigma_plaso_timeline.csv -s sigma
 sigmadft -i plaso_timeline.csv -o all_plaso_timeline.json -s all
 ```
 
+## Log Graph, Analyses and Tests
+
+The command lines below need Neo4j and the connection of
+[Neo4j Connection](#neo4j-connection). Run them from the repository root.
+
+```bash
+# 1. Detection and reconstruction (files only, no database)
+sigmadft -i dataset/sample.csv -o results/all_decoded_sample.json -s all -d
+
+# 2. Log graph: the timeline and those results into the database sigmadft-sample
+#    (the database must exist already; --reset empties it first)
+python -m sigmadft.graph -i dataset/sample.csv -d sigmadft-sample -s results/all_decoded_sample.json --reset
+
+# 3. Analysis plugins on a case (the same as the Analysis panel of the web app)
+python -m sigmadft.analyses list                       # every analysis and its parameters
+python -m sigmadft.analyses status sample              # what has run on the case sigmadft-sample
+python -m sigmadft.analyses run community sample --param algorithm=leiden
+```
+
+*New case…* in the web app does steps 1–2 for you (it also creates the database).
+Each analysis is one folder in `src/sigmadft/analyses/` with a `plugin.py`; to
+add one, copy `src/sigmadft/analyses/_template/`. Results are written to
+`results/` (in the folder that mirrors the dataset under `dataset/`).
+
+The unit tests (no Neo4j needed) are in `tests/`, one file per analysis:
+
+```bash
+python -m unittest discover -s tests -t . -v
+```
+
 ## Input Format
 
 SigmaDFT expects CSV files in Plaso format with the following columns:
@@ -311,13 +361,15 @@ The output format follows the extension of `-o`:
 - `.json`: a dictionary keyed `"0"`, `"1"`, ... with one high-level event per entry.
 - `.csv`: one row per high-level event; `type_candidate` and `keys` are stored as JSON strings.
 
+Every input row is in the output: a row that no rule matches gets `type` =
+`unrecognized` and `-` in `type_candidate`, `description`, `category` and `keys`.
 Each input row produces at most one high-level event, even when several rules match it. All matching rules are listed in `type_candidate`; `type`, `description`, `category` and `keys` come from the matching rule with the highest `level` (critical > high > medium > low > informational), and on a tie from the rule processed first (atlas before sigma, then sorted rule path).
 
 Each high-level event has the following fields:
 
 | Field | Description |
 |-------|-------------|
-| `id` | Line number of the matching row in the input CSV |
+| `id` | Line number of the row in the input CSV |
 | `date_time_min`, `date_time_max` | Event timestamp (range) |
 | `evidence_message` | `message` of the matching row |
 | `type_candidate` | Every rule that matched the row, keyed by rule file (relative to `src/sigmadft/rules/`), each with `type`, `source` (`atlas`/`sigma`) and `level` (`null` if the rule has none) |
@@ -326,9 +378,13 @@ Each high-level event has the following fields:
 | `category` | Rule category (Sigma: `logsource` category/service/product) |
 | `plugin` | `{source}-{source_long}-{parser}` of the matching row |
 | `files` | `display_name` of the matching row |
-| `keys` | Values extracted by the Atlas rule's key functions (empty for Sigma rules) |
+| `keys` | Values extracted by the Atlas rule's key functions (Sigma rules: generic keys of the log line) |
 
-If no rule matches, no output file is written.
+SigmaDFT also writes `<output name>_grouped.<ext>` (event reconstruction):
+adjacent rows of the output with the same `type` become one high-level event,
+with the fields above (copied from its first row, `date_time_max` from its last)
+plus `count`, `first_event_id` and `last_event_id`; its `id` is its own number
+1, 2, 3, ... in output order.
 
 ## License
 

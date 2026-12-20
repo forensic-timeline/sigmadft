@@ -44,9 +44,8 @@ __MACOSX/
 *.img
 
 # ===== Rule (dikelola di repo atlas terpisah) =====
-# Isi folder rules di-ignore, kecuali kode model rule yang dibutuhkan package.
+# Isi folder rules di-ignore (data rule); model rule ada di analyses/detection/rule.py.
 src/sigmadft/rules/*
-!src/sigmadft/rules/Rule.py
 !src/sigmadft/rules/__init__.py
 
 # ===== File lokal =====

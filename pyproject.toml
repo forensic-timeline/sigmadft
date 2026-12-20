@@ -30,6 +30,8 @@ keywords = ["forensics", "timeline", "sigma", "detection", "security"]
 dependencies = [
     "PyYAML>=6.0",
     "pySigma>=2.1",
+    "numpy>=1.24",          # analysis plugins (sigmadft.analyses)
+    "python-igraph>=0.11",  # graph analyses (centrality)
 ]
 
 [project.urls]
@@ -39,7 +41,7 @@ Documentation = "https://github.com/forensic-timeline/sigmadft/blob/main/README.
 "Bug Tracker" = "https://github.com/forensic-timeline/sigmadft/issues"
 
 [project.scripts]
-sigmadft = "sigmadft.main:main"
+sigmadft = "sigmadft.cli:main"
 
 [project.optional-dependencies]
 dev = [
@@ -56,7 +58,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-sigmadft = ["rules/**/*.yml", "rules/**/*.yaml"]
+sigmadft = ["rules/**/*.yml", "rules/**/*.yaml", "graph/templates/*.yaml", "web/static/**/*"]
 
 # Development tool configurations
 [tool.black]

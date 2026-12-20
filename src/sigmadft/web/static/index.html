@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SigmaDFT</title>
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="static/vendor/fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="static/app.css">
+  <script>
+    // Saved theme before first paint (default light; falls back to the theme saved by the old graph2web app)
+    document.documentElement.dataset.theme =
+      (localStorage.getItem("webdft.theme") || localStorage.getItem("graph2web.theme")) === "dark" ? "dark" : "light";
+  </script>
+</head>
+<body>
+  <header id="topbar">
+    <button id="btn-sidebar" type="button" class="icon-btn" aria-pressed="true" aria-controls="sidebar"
+            aria-label="Show or hide the sidebar" title="Show or hide the sidebar (time range and filters)">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"
+           stroke-linejoin="round"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.5"/><path d="M6.75 2.25v11.5"/>
+        <path d="M3.4 5h1.7M3.4 7.5h1.7M3.4 10h1.7" stroke-linecap="round"/></svg>
+    </button>
+    <span class="brand">SigmaDFT</span>
+    <span class="muted">Case:</span>
+    <button id="btn-case" type="button" class="case-btn empty" aria-haspopup="dialog" aria-controls="case-dialog">Choose a case…</button>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="btn-layout" type="button" disabled>Run layout</button>
+    <span class="spacer"></span>
+    <span class="search-box" role="search">
+      <input id="search" type="search" disabled placeholder="Search or filter (Enter): IP, user, event, type" aria-label="Filter the graph by keyword (Enter adds it)" title="Nodes whose name or properties contain the keyword, with their linked events and entities. Enter adds the keyword; several keywords must all match." autocomplete="off" spellcheck="false"><button id="btn-search" type="button" class="icon-btn" aria-label="Search" title="Search: add the keyword as a filter"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/></svg></button>
+    </span>
+    <button id="btn-overlays" type="button" class="icon-btn" aria-pressed="true" aria-controls="graph-float"
+            aria-label="Show Graph and Legend" title="Show or hide the Graph and Legend panels"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.5"/><path d="M9.25 2.25v11.5"/><path d="M10.9 5h1.7M10.9 7.5h1.7M10.9 10h1.7" stroke-linecap="round"/></svg></button>
+    <button id="btn-settings" type="button" class="icon-btn" aria-haspopup="dialog" aria-controls="settings-dialog"
+            aria-label="Settings" title="Settings: database, theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M3.58 12.42l1.06-1.06M11.36 4.64l1.06-1.06"/><circle cx="8" cy="8" r="4.5"/></svg></button>
+  </header>
+
+  <div id="filter-bar" role="region" aria-label="Active filters">
+    <span class="filter-bar-title">Filters</span>
+    <ul id="filter-chips" aria-live="polite"></ul>
+    <span id="filter-empty">None active</span>
+    <button id="btn-filters-clear" type="button" title="Remove every active filter" hidden>Clear all</button>
+  </div>
+
+  <aside id="sidebar">
+    <section id="time-section">
+      <h2><button id="btn-time" type="button" class="section-toggle" aria-expanded="true" aria-controls="time-panel"
+                  title="Show or hide the time range filter"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><polyline points="8,4.5 8,8 10.5,9.5"/></svg><span class="nowrap">Time range</span> <span class="muted utc">(UTC)</span><span id="time-total" class="total"></span></button></h2>
+      <div id="time-panel">
+      <p id="time-status" class="hint">No case loaded.</p>
+      <div id="time-body" hidden>
+        <canvas id="hist" width="232" height="72" aria-label="Events over time; drag to choose a range, click a bar to choose it"></canvas>
+        <div class="axis"><span id="hist-lo"></span><span id="hist-hi"></span></div>
+        <div class="row2">
+          <button id="btn-time-zoom" type="button" disabled title="Fit the chart to the chosen range">Zoom to range</button>
+          <button id="btn-time-full" type="button" disabled title="Show the whole time span in the chart">Full span</button>
+        </div>
+        <label class="field">From <input id="time-from" type="text" placeholder="yyyy/mm/dd hh:mm:ss" spellcheck="false" autocomplete="off"></label>
+        <label class="field">To <input id="time-to" type="text" placeholder="yyyy/mm/dd hh:mm:ss" spellcheck="false" autocomplete="off"></label>
+        <div class="row2">
+          <button id="btn-time-apply" type="button">Apply</button>
+          <button id="btn-time-clear" type="button">Clear</button>
+        </div>
+      </div>
+      </div>
+    </section>
+    <section id="view-section">
+      <h2><button id="btn-view" type="button" class="section-toggle" aria-expanded="false" aria-controls="view-panel"
+                  title="Show or hide the node, relationship and display options"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="2,3 14,3 9.5,8.5 9.5,13 6.5,11.5 6.5,8.5"/></svg>Filter view</button></h2>
+      <div id="view-panel" hidden>
+    <div class="subsection">
+      <h3>Nodes</h3>
+      <ul id="nodes" class="legend"><li class="muted">No case loaded.</li></ul>
+    </div>
+    <div class="subsection">
+      <h3>Relationships</h3>
+      <p class="hint">Unchecked types are hidden and left out of the layout.</p>
+      <ul id="types" class="legend"></ul>
+    </div>
+    <div class="subsection">
+      <h3>Display</h3>
+      <div class="opt-row"><span>Node labels</span>
+        <span class="seg" role="group" aria-label="Node labels">
+          <button type="button" data-labels="auto" aria-pressed="true" title="Labels of the most connected nodes that are big enough on screen; zoom in to see more">Auto</button>
+          <button type="button" data-labels="off" aria-pressed="false" title="No labels (hover a node to see its name)">Off</button>
+        </span></div>
+      <label class="check"><input id="opt-links" type="checkbox" checked> Draw relationships</label>
+      <div class="opt-row link-cap-row">
+        <span class="link-cap-name"><label for="opt-link-cap">Most relationships per node</label>
+          <button type="button" class="help-btn info-btn" data-help="linkCap" aria-label="What is Most relationships per node?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v4"/><circle cx="8" cy="4.9" r=".5" fill="currentColor" stroke="none"/></svg></button></span>
+        <span class="link-cap-input"><input id="opt-link-cap" type="number" step="1000" inputmode="numeric">
+          <button id="btn-link-cap-reset" type="button" class="mini" title="Back to 5,000">Reset</button></span>
+      </div>
+      <p id="link-cap-warn" class="hint warn" hidden>High values can make the graphics card reset on cases with very big hubs.</p>
+      <label class="check" title="Shown at the top right of the graph while the layout runs"><input id="opt-fps" type="checkbox" checked> FPS monitor while the layout runs</label>
+    </div>
+      </div>
+    </section>
+  </aside>
+
+  <main id="stage">
+    <div id="graph" aria-label="Graph of the whole case"></div>
+    <div id="labels" aria-hidden="true"></div>
+    <div id="select-box" aria-hidden="true" hidden></div>
+    <div id="tooltip" role="tooltip" hidden></div>
+    <div id="view-banner" role="status" hidden>
+      <span id="view-banner-text"></span>
+      <button id="btn-view-back" type="button">Back to full graph</button>
+    </div>
+    <div id="analysis-float" hidden>
+      <button id="btn-analysis" type="button" class="float-btn" aria-expanded="false" aria-controls="analysis-panel"
+              title="Analysis of this case: anomaly detection, event reconstruction"><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M9.9 9.9 13.5 13.5M6.75 4.5v2.6"/><circle cx="6.75" cy="9" r=".55" fill="currentColor" stroke="none"/></svg><span>Analysis</span><span id="analysis-stage" class="total"></span></button>
+      <section id="analysis-panel" aria-label="Analysis" hidden>
+        <dl id="case-facts" class="case-facts"></dl>
+        <section class="step" id="step-detect">
+          <div class="step-head">
+          <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-detect-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M8 2.2 14.2 13H1.8Z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.2" r=".5" fill="currentColor" stroke="none"/></svg><span class="step-name">Anomaly detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="detect" aria-label="What is Anomaly detection?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-detect-body" class="step-body" hidden>
+            <p id="detect-status" class="step-status"></p>
+            <div class="step-row">
+              <label class="sr-only" for="detect-source">Rules</label>
+              <select id="detect-source">
+                <option value="all">All rules</option>
+                <option value="atlas">Atlas rules</option>
+                <option value="sigma">Sigma rules</option>
+              </select>
+              <button id="btn-detect" type="button" class="primary">Run</button>
+              <button id="btn-anomaly-color" type="button" class="icon-btn" aria-pressed="false" aria-label="Color nodes by anomaly"
+                      title="Color nodes by anomaly: anomaly or not anomaly" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
+            </div>
+            <p id="detect-msg" class="db-result" role="status"></p>
+          </div>
+        </section>
+        <section class="step" id="step-reconstruct">
+          <div class="step-head">
+          <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-reconstruct-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2 14 5 8 8 2 5Z"/><path d="M2 8l6 3 6-3M2 11l6 3 6-3"/></svg><span class="step-name">Event reconstruction</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="reconstruct" aria-label="What is Event reconstruction?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-reconstruct-body" class="step-body" hidden>
+            <p id="reconstruct-status" class="step-status"></p>
+            <fieldset id="hle-levels" class="hle-levels">
+              <legend>Include in high-level events
+                <span class="lv-links"><button type="button" class="link" id="lv-all">All</button> ·
+                <button type="button" class="link" id="lv-anomalies">Anomalies only</button></span></legend>
+              <div id="hle-level-list"></div>
+            </fieldset>
+            <div class="step-row">
+              <button id="btn-reconstruct" type="button" class="primary">Build high-level events</button>
+              <button id="btn-hle-show" type="button" class="icon-btn" aria-pressed="false" aria-label="Show the high-level event chain"
+                      title="Show the high-level event chain (high-level events linked by FOLLOWED_BY)" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
+            </div>
+            <p id="reconstruct-msg" class="db-result" role="status"></p>
+          </div>
+        </section>
+        <section class="step" id="step-profile">
+          <div class="step-head">
+            <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-profile-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.5" r="2.75"/><path d="M2.75 14c.6-2.9 2.7-4.5 5.25-4.5s4.65 1.6 5.25 4.5"/></svg><span class="step-name">Actor profile</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="profile" aria-label="What is Actor profile?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-profile-body" class="step-body" hidden>
+            <p id="profile-status" class="step-status"></p>
+            <div class="step-row">
+              <button id="btn-profile" type="button" class="primary"
+                      title="Profile every IP address and user: in the Actors tab of the timeline and in the inspector">Show actor profiles</button>
+            </div>
+            <p id="profile-msg" class="db-result" role="status"></p>
+          </div>
+        </section>
+        <section class="step" id="step-centrality">
+          <div class="step-head">
+            <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-centrality-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="3.5" x2="14" y2="3.5"/><line x1="2" y1="8" x2="10.5" y2="8"/><line x1="2" y1="12.5" x2="6.5" y2="12.5"/></svg><span class="step-name">Centrality ranking</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="centrality" aria-label="What is Centrality ranking?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-centrality-body" class="step-body" hidden>
+            <p id="centrality-status" class="step-status"></p>
+            <div class="step-row">
+              <button id="btn-centrality" type="button" class="primary"
+                      title="Rank the shown nodes by degree, betweenness, PageRank and closeness, in the Centrality tab of the timeline">Show ranking</button>
+            </div>
+          </div>
+        </section>
+        <section class="step" id="step-community">
+          <div class="step-head">
+            <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-community-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="5" r="2.25"/><circle cx="11.5" cy="5" r="2.25"/><circle cx="8" cy="11.5" r="2.25"/></svg><span class="step-name">Community detection</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="community" aria-label="What is Community detection?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-community-body" class="step-body" hidden>
+            <p id="community-status" class="step-status"></p>
+            <div class="opt-grid">
+              <label for="community-algo">Algorithm</label>
+              <select id="community-algo">
+                <option value="louvain" title="Finds groups of closely linked nodes quickly.">Louvain</option>
+                <option value="leiden" title="Like Louvain, but makes sure every group is well connected inside.">Leiden</option>
+                <option value="labelprop" title="Very fast: each node joins the group most of its neighbours are in.">Label Propagation</option>
+                <option value="infomap" title="Groups the nodes that a walk along the relationships, in their direction, keeps visiting together.">Infomap</option>
+                <option value="components" title="Each group is every node linked by any path: the simplest grouping.">Connected components</option>
+              </select>
+              <label for="community-res" title="Higher gives more, smaller groups; lower gives fewer, larger groups.">Resolution</label>
+              <input id="community-res" type="number" min="0.1" max="3" step="0.1" value="1" title="Higher gives more, smaller groups; lower gives fewer, larger groups.">
+            </div>
+            <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which link almost everything"><input id="opt-community-actor" type="checkbox" checked> Actor network only</label>
+            <div class="step-row">
+              <button id="btn-community" type="button" class="primary" title="Find the communities of the whole case on the server, then color the graph by community">Run</button>
+              <button id="btn-community-color" type="button" class="icon-btn" aria-pressed="false" aria-label="Color nodes by community"
+                      title="Color nodes by community" disabled><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5.4" y1="4.6" x2="10.6" y2="5.9"/><line x1="4.3" y1="5.8" x2="5.6" y2="10.3"/><line x1="10.9" y1="7.4" x2="7.4" y2="10.8"/><circle cx="3.75" cy="4.25" r="1.75"/><circle cx="12.25" cy="6.25" r="1.75"/><circle cx="6.25" cy="12.1" r="1.75"/></svg></button>
+            </div>
+          </div>
+        </section>
+        <section class="step" id="step-path">
+          <div class="step-head">
+            <button type="button" class="step-toggle" aria-expanded="false" aria-controls="step-path-body">
+              <span class="caret" aria-hidden="true"></span><svg class="step-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.75"/><circle cx="12.5" cy="3.5" r="1.75"/><path d="M5.25 12.5h4a2.25 2.25 0 0 0 0-4.5h-2.5a2.25 2.25 0 0 1 0-4.5h4"/></svg><span class="step-name">Event path</span><svg class="step-done" viewBox="0 0 16 16" width="14" height="14" aria-label="done" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+            </button>
+            <button type="button" class="help-btn" data-help="path" aria-label="What is Event path?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.2 6.3a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.8.6-.8 1.15v.35"/><circle cx="8" cy="11.4" r=".45" fill="currentColor" stroke="none"/></svg></button>
+          </div>
+          <div id="step-path-body" class="step-body" hidden>
+            <p id="path-status" class="step-status"></p>
+            <dl class="path-ends">
+              <dt>Start</dt><dd id="path-start-name" class="path-end-name"></dd>
+              <dd><button id="btn-path-start" type="button" title="Use the node selected in the graph as the start (an IP address, for example)">Use selected</button></dd>
+              <dt>End</dt><dd id="path-end-name" class="path-end-name"></dd>
+              <dd><button id="btn-path-end" type="button" title="Use the node selected in the graph as the end (a user or an event, for example)">Use selected</button></dd>
+            </dl>
+            <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which link almost everything"><input id="opt-path-actor" type="checkbox" checked> Actor network only</label>
+            <label class="check"><input id="opt-path-anomaly" type="checkbox" checked> Through anomaly events only</label>
+            <div class="step-row">
+              <button id="btn-path" type="button" class="primary" title="Show every shortest path between start and end in the whole case">Find paths</button>
+              <button id="btn-path-swap" type="button" title="Swap start and end">Swap</button>
+            </div>
+          </div>
+        </section>
+      </section>
+    </div>
+    <div id="graph-float">
+    <section id="graph-panel" aria-label="Graph" hidden>
+      <button id="btn-graph-panel" type="button" class="legend-toggle" aria-expanded="true" aria-controls="graph-panel-body"
+              title="Show or hide the graph options"><span class="caret" aria-hidden="true"></span><span>Graph</span><span id="graph-panel-sub" class="total"></span></button>
+      <div id="graph-panel-body">
+      <div class="graph-row"><span id="color-by-label">Color by</span>
+        <span class="seg" role="group" aria-labelledby="color-by-label">
+          <button type="button" data-color="label" aria-pressed="true" title="One color per node label">Label</button>
+          <button type="button" data-color="anomaly" aria-pressed="false" title="Red = anomaly (rule level low and up, or no level), gray = not anomaly; run Analysis > Anomaly detection first" disabled>Anomaly</button>
+          <button type="button" data-color="community" aria-pressed="false" title="One color per community (the 8 largest); run Analysis > Community detection first" disabled>Community</button>
+        </span></div>
+      <div class="graph-row"><label for="layout-algo">Layout</label>
+        <select id="layout-algo">
+          <option value="force" title="Places linked nodes close together, so groups stand out.">Force-directed</option>
+          <option value="hierarchical" title="Places nodes in layers, to follow a flow from top to bottom or left to right.">Hierarchical</option>
+          <option value="circular" title="Places nodes on a circle, grouped by label, community or time.">Circular</option>
+          <option value="spectral" title="Places closely linked nodes together, to show the groups and the nodes that bridge them.">Spectral</option>
+          <option value="reduction" title="Places nodes so that distance on screen follows the number of steps between them.">Dimension reduction</option>
+        </select></div>
+      <div id="layout-opts-h" hidden>
+        <div class="graph-row"><span id="layout-layers-label">Layers by</span>
+          <span class="seg" role="group" aria-labelledby="layout-layers-label">
+            <button type="button" data-layout-opt="layering" data-value="role" aria-pressed="true" title="High-level events, then actors (IP, user), then events, then other entities">Role</button>
+            <button type="button" data-layout-opt="layering" data-value="bfs" aria-pressed="false" title="Distance from the selected node (else from the most connected actor)">BFS</button>
+            <button type="button" data-layout-opt="layering" data-value="time" aria-pressed="false" title="Earlier events in upper layers">Time</button>
+          </span></div>
+        <div class="graph-row"><span id="layout-dir-label">Direction</span>
+          <span class="seg" role="group" aria-labelledby="layout-dir-label">
+            <button type="button" data-layout-opt="direction" data-value="tb" aria-pressed="true" title="Layers from top to bottom">Top–down</button>
+            <button type="button" data-layout-opt="direction" data-value="lr" aria-pressed="false" title="Layers from left to right">Left–right</button>
+          </span></div>
+      </div>
+      <div id="layout-opts-c" hidden>
+        <div class="graph-row"><span id="layout-order-label">Order by</span>
+          <span class="seg" role="group" aria-labelledby="layout-order-label">
+            <button type="button" data-layout-opt="order" data-value="label" aria-pressed="true" title="Grouped by node label">Label</button>
+            <button type="button" data-layout-opt="order" data-value="community" aria-pressed="false" title="Grouped by community; run Analysis > Community detection first" disabled>Community</button>
+            <button type="button" data-layout-opt="order" data-value="time" aria-pressed="false" title="Clockwise from the top by time">Time</button>
+          </span></div>
+      </div>
+      </div>
+    </section>
+    <section id="color-legend" aria-label="Color legend" hidden>
+      <button id="btn-legend" type="button" class="legend-toggle" aria-expanded="true" aria-controls="color-legend-list"
+              title="Show or hide the color legend"><span class="caret" aria-hidden="true"></span><span id="color-legend-title">Legend</span><span id="color-legend-total" class="total"></span></button>
+      <ul id="color-legend-list" class="legend"></ul>
+    </section>
+    </div>
+    <div id="zoom-controls" role="group" aria-label="Zoom">
+      <button id="btn-zoom-in" type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="8" y1="3" x2="8" y2="13"/><line x1="3" y1="8" x2="13" y2="8"/></svg>
+      </button>
+      <button id="btn-zoom-out" type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="3" y1="8" x2="13" y2="8"/></svg>
+      </button>
+      <button id="btn-zoom-fit" type="button" class="icon-btn" aria-label="Fit the graph" title="Fit the graph">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg>
+      </button>
+      <button id="btn-rotate" type="button" class="icon-btn" aria-label="Rotate graph" aria-expanded="false" aria-controls="rotate-panel"
+              title="Rotate the graph"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 6.2A5.25 5.25 0 1 1 3 9.5"/><polyline points="2.75,2.75 2.75,6.5 6.5,6.5"/></svg></button>
+    </div>
+    <div id="rotate-panel" role="group" aria-label="Rotation" hidden>
+      <label for="rotate-angle">Rotate</label>
+      <input id="rotate-angle" type="range" min="-180" max="180" step="1" value="0">
+      <output id="rotate-angle-val" for="rotate-angle">0°</output>
+      <button id="btn-rotate-reset" type="button" title="Back to 0°" disabled>Reset</button>
+    </div>
+    <div id="loader" role="status" hidden>
+      <div id="loader-text"></div>
+      <div class="bar"><div id="loader-bar"></div></div>
+    </div>
+    <footer id="statusbar">
+      <span id="status">Choose a case to start.</span>
+      <span id="sel-info" hidden><span id="sel-count"></span>
+        <button id="btn-sel-unpin" type="button" class="mini" title="Unpin the selected nodes">Unpin</button>
+        <button id="btn-sel-clear" type="button" class="mini" title="Clear the selection (Esc)">Clear</button></span>
+      <span class="sb-right"><span id="counts"></span>
+        <button id="btn-export-graph" type="button" class="sb-btn" aria-haspopup="dialog" aria-controls="graph-export-dialog"
+                title="Export the graph (GraphML, GEXF, PNG, SVG or PDF)" aria-label="Export graph" disabled>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
+        </button></span>
+    </footer>
+    <section id="timeline" aria-label="Timeline">
+      <header class="tl-head">
+        <button id="btn-timeline" type="button" class="section-toggle tl-toggle" aria-expanded="false" aria-controls="tl-body"
+                title="Show or hide the timeline (events shown in the graph)">
+          <span class="caret" aria-hidden="true"></span>
+          <svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.75" cy="4" r=".6" fill="currentColor"/><circle cx="2.75" cy="8" r=".6" fill="currentColor"/><circle cx="2.75" cy="12" r=".6" fill="currentColor"/></svg>
+          <span>Timeline</span>
+        </button>
+        <span id="tl-tabs" class="tl-tabs" role="tablist" aria-label="Timeline tables">
+          <button type="button" role="tab" class="tl-tab" data-tab="events" aria-selected="true" aria-controls="tl-body">Low-level events <span id="tl-count" class="total"></span></button>
+          <span id="tl-tab-hles" class="tab-wrap" hidden>
+            <button type="button" role="tab" class="tl-tab" data-tab="hles" aria-selected="false" aria-controls="tl-body">High-level events <span id="tl-count-h" class="total"></span></button>
+            <button type="button" id="btn-tl-close-h" class="tab-close" aria-label="Close the High-level events tab"
+                    title="Close (open it again from Analysis &gt; Event reconstruction &gt; Show high-level event chain)">&times;</button>
+          </span>
+          <span id="tl-tab-actors" class="tab-wrap" hidden>
+            <button type="button" role="tab" class="tl-tab" data-tab="actors" aria-selected="false" aria-controls="tl-body">Actors <span id="tl-count-a" class="total"></span></button>
+            <button type="button" id="btn-tl-close-a" class="tab-close" aria-label="Close the Actors tab"
+                    title="Close (open it again from Analysis &gt; Actor profile)">&times;</button>
+          </span>
+          <span id="tl-tab-cent" class="tab-wrap" hidden>
+            <button type="button" role="tab" class="tl-tab" data-tab="cent" aria-selected="false" aria-controls="tl-body">Centrality <span id="tl-count-c" class="total"></span></button>
+            <button type="button" id="btn-tl-close-c" class="tab-close" aria-label="Close the Centrality tab"
+                    title="Close (open it again from Analysis &gt; Centrality ranking)">&times;</button>
+          </span>
+        </span>
+        <span class="spacer"></span>
+        <span id="tl-pager" hidden>
+          <button id="btn-tl-prev" type="button" aria-label="Previous page">Prev</button>
+          <span id="tl-range"></span>
+          <button id="btn-tl-next" type="button" aria-label="Next page">Next</button>
+        </span>
+        <button id="btn-tl-export" type="button" class="tl-export" aria-haspopup="dialog" aria-controls="tl-export-dialog"
+                title="Export the timeline in the SigmaDFT output format (JSON or CSV)" disabled>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
+          Export
+        </button>
+      </header>
+      <div id="tl-body" hidden>
+        <div id="cent-bar" role="group" aria-label="Centrality options" hidden>
+          <span class="seg" role="group" aria-label="Nodes in the ranking">
+            <button type="button" data-cshow="entities" title="IP addresses, users, pages, user agents, services">Entities</button>
+            <button type="button" data-cshow="events" title="Low-level events">Events</button>
+            <button type="button" data-cshow="all" title="Every shown node">All</button>
+          </span>
+          <label class="check" title="Ignore NEXT, FOLLOWED_BY, CONTAINS and FROM_FILE (time order, high-level events, log files), which would make events and log files look central"><input id="opt-actor-network" type="checkbox" checked> Actor network only</label>
+          <button id="btn-cent-run" type="button" title="Compute again on the whole case, on the server">Run</button>
+          <span id="cent-meta" class="muted"></span>
+        </div>
+        <p id="tl-msg" class="muted"></p>
+        <table id="tl-table">
+          <thead><tr id="tl-headrow"></tr></thead>
+          <tbody id="tl-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <aside id="inspector" hidden aria-labelledby="ins-title">
+    <header>
+      <h2 id="ins-title"></h2>
+      <button id="btn-ins-close" type="button" class="icon-btn" aria-label="Close" title="Close (Esc)">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg>
+      </button>
+    </header>
+    <div id="ins-body"></div>
+  </aside>
+
+  <dialog id="case-dialog" aria-labelledby="case-dialog-title">
+    <form method="dialog">
+      <h2 id="case-dialog-title">Choose a case</h2>
+      <div id="case-list" class="case-list"></div>
+      <div class="dialog-actions">
+        <button type="button" id="btn-new-case" title="Upload a Plaso timeline CSV as a new case">New case…</button>
+        <span class="spacer"></span>
+        <button type="button" id="btn-case-cancel">Cancel</button>
+        <button type="button" id="btn-case-open" class="primary" disabled>Open case</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="new-case-dialog" aria-labelledby="new-case-title">
+    <form id="new-case-form" novalidate>
+      <h2 id="new-case-title">New case</h2>
+      <p class="hint">Upload a Plaso timeline CSV (same columns as <code>sample.csv</code>). It is mapped to a graph;
+        anomaly detection and event reconstruction are run afterwards from <strong>Analysis</strong>.</p>
+      <label>Timeline CSV<input id="nc-file" type="file" accept=".csv,text/csv" required></label>
+      <label>Case name<input id="nc-name" type="text" required autocomplete="off" spellcheck="false" placeholder="e.g. sample"></label>
+      <p id="nc-target" class="nc-target"></p>
+      <label class="check"><input id="nc-decode" type="checkbox" checked> Decode encoded payloads (base64, URL, hex…), as <code>sigmadft -d</code></label>
+      <label class="check nc-overwrite" id="nc-overwrite-row" hidden><input id="nc-overwrite" type="checkbox"> Overwrite the existing case (its graph and analysis are deleted)</label>
+      <p id="nc-result" class="db-result" role="status"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="btn-nc-cancel" type="button">Cancel</button>
+        <button id="btn-nc-submit" type="submit" class="primary">Upload and import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="help-tip" role="tooltip" hidden></div>
+
+  <dialog id="tl-export-dialog" aria-labelledby="tl-export-title">
+    <h2 id="tl-export-title">Export timeline</h2>
+    <p class="hint" id="xt-hint">Rows in the SigmaDFT output format (<code>id, date_time_min, date_time_max, evidence_message,
+      type_candidate, type, description, category, plugin, files, keys</code>), as <code>sigmadft</code> writes them.</p>
+    <div class="settings">
+      <label class="setting-item menu-row">
+        <span class="menu-name" id="xt-scope-label">Rows</span>
+        <span class="seg" role="group" aria-labelledby="xt-scope-label">
+          <button type="button" data-xt-scope="current">Current list</button>
+          <button type="button" data-xt-scope="full">Full list</button>
+        </span>
+      </label>
+      <label class="setting-item menu-row">
+        <span class="menu-name" id="xt-format-label">Format</span>
+        <span class="seg" role="group" aria-labelledby="xt-format-label">
+          <button type="button" data-xt-format="json">JSON</button>
+          <button type="button" data-xt-format="csv">CSV</button>
+        </span>
+      </label>
+    </div>
+    <p id="xt-sub" class="hint xt-sub"></p>
+    <p id="xt-result" class="db-result" role="status"></p>
+    <div class="dialog-actions">
+      <button id="btn-xt-cancel" type="button">Cancel</button>
+      <button id="btn-xt-download" type="button" class="primary">Download</button>
+    </div>
+  </dialog>
+
+  <dialog id="graph-export-dialog" aria-labelledby="xg-title">
+    <h2 id="xg-title">Export graph</h2>
+    <div class="settings">
+      <label class="setting-item menu-row">
+        <span class="menu-name" id="xg-format-label">Format</span>
+        <span class="seg" role="group" aria-labelledby="xg-format-label">
+          <button type="button" data-xg-format="graphml">GraphML</button>
+          <button type="button" data-xg-format="gexf">GEXF</button>
+          <button type="button" data-xg-format="png">PNG</button>
+          <button type="button" data-xg-format="svg">SVG</button>
+          <button type="button" data-xg-format="pdf">PDF</button>
+        </span>
+      </label>
+      <label class="setting-item menu-row" id="xg-scope-row">
+        <span class="menu-name" id="xg-scope-label">Scope</span>
+        <span class="seg" role="group" aria-labelledby="xg-scope-label">
+          <button type="button" data-xg-scope="shown">Shown graph</button>
+          <button type="button" data-xg-scope="whole">Whole case</button>
+        </span>
+      </label>
+      <label class="setting-item check" id="xg-attrs-row"><input id="xg-attrs" type="checkbox" checked> Include layout &amp; analysis attributes</label>
+      <div id="xg-image-opts">
+        <label class="setting-item menu-row" id="xg-area-row">
+          <span class="menu-name" id="xg-area-label">Picture</span>
+          <span class="seg" role="group" aria-labelledby="xg-area-label">
+            <button type="button" data-xg-area="view" title="What the graph area shows now">Current view</button>
+            <button type="button" data-xg-area="fit" title="Every shown node, fitted into the picture">Shown graph</button>
+          </span>
+        </label>
+        <label class="setting-item menu-row" id="xg-limit-row" title="Large SVG and PDF files open slowly or not at all">
+          <span class="menu-name">Element limit</span>
+          <input id="xg-limit" type="number" min="1000" step="1000" inputmode="numeric" aria-label="Most nodes, relationships and labels in an SVG or PDF picture">
+        </label>
+        <label class="setting-item check"><input id="xg-legend" type="checkbox" checked> Color legend</label>
+        <label class="setting-item check"><input id="xg-caption" type="checkbox" checked> Caption</label>
+      </div>
+    </div>
+    <p id="xg-sub" class="hint xt-sub"></p>
+    <p id="xg-result" class="db-result" role="status"></p>
+    <div class="dialog-actions">
+      <button id="btn-xg-cancel" type="button">Cancel</button>
+      <button id="btn-xg-download" type="button" class="primary">Download</button>
+    </div>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <h2 id="settings-title">Settings</h2>
+    <div class="settings">
+      <label class="setting-item">
+        <button id="btn-settings-db" type="button" class="menu-item" aria-haspopup="dialog" aria-controls="db-dialog">
+          <span class="menu-name">Database</span><span id="settings-db-sub" class="menu-sub"></span><span class="caret" aria-hidden="true"></span>
+        </button>
+      </label>
+      <label class="setting-item menu-row" id="theme-row">
+        <span class="menu-name" id="theme-label">Theme</span>
+        <span class="seg" role="group" aria-labelledby="theme-label">
+          <button type="button" data-theme-choice="light">Light</button>
+          <button type="button" data-theme-choice="dark">Dark</button>
+        </span>
+      </label>
+    </div>
+    <div class="dialog-actions">
+      <button id="btn-settings-close" type="button" class="primary">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="db-dialog" aria-labelledby="db-dialog-title">
+    <form id="db-form" novalidate>
+      <h2 id="db-dialog-title">Database connection</h2>
+      <p class="hint">Neo4j server where the cases are stored.</p>
+      <label>URI<input id="db-uri" type="text" required autocomplete="off" spellcheck="false" placeholder="bolt://127.0.0.1:7687"></label>
+      <label>Username<input id="db-user" type="text" required autocomplete="username" spellcheck="false"></label>
+      <label>Password<input id="db-pass" type="password" autocomplete="current-password" placeholder="Leave empty to keep the current password"></label>
+      <p id="db-result" class="db-result" role="status"></p>
+      <div class="dialog-actions">
+        <button id="btn-db-test" type="button">Test connection</button>
+        <span class="spacer"></span>
+        <button id="btn-db-cancel" type="button">Cancel</button>
+        <button id="btn-db-save" type="submit" class="primary">Save and reconnect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="static/vendor/cosmos/cosmos.gl-3.6.1.min.js"></script>
+  <script src="static/filters.js"></script>
+  <script src="static/graphimage.js"></script>
+  <script src="static/app.js"></script>
+</body>
+</html>
