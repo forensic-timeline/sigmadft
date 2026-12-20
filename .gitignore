@@ -44,9 +44,8 @@ __MACOSX/
 *.img
 
 # ===== Rule (dikelola di repo atlas terpisah) =====
-# Isi folder rules di-ignore (data rule); model rule ada di analyses/detection/rule.py.
-src/sigmadft/rules/*
-!src/sigmadft/rules/__init__.py
+# Rule deteksi (data dari repo atlas dan SigmaHQ, diisi tiap pengguna)
+rules-anomaly/
 
 # ===== File lokal =====
 /db.json

@@ -56,12 +56,26 @@ def main():
         help="Decode encoded payloads (web query strings, PHP base64_decode) before "
         "matching; decoded text is appended to the message as [DECODED: ...].",
     )
+    parser.add_argument(
+        "-r",
+        "--rules",
+        action="store",
+        default=None,
+        metavar="FOLDER",
+        help="Folder of the detection rules (with atlas/ and sigma/). Default: the "
+        "environment variable SIGMADFT_RULES, else rules-anomaly/ in the current "
+        "folder or in the project root.",
+    )
 
     # Read the arguments from the command line
     args = parser.parse_args()
     input_path = args.input_path
     output_path = args.output_path
     rule_source = args.rule_source
+    if args.rules:
+        if not Path(args.rules).is_dir():
+            parser.error(f"Rules folder not found: {args.rules}")
+        pipeline.set_rules_root(args.rules)
 
     # Determine output format from the output file extension
     output_format = Path(output_path).suffix.lower().lstrip(".")

@@ -610,7 +610,7 @@ def _status(sigma_rule: SigmaRule) -> str:
 
 
 class SigmaAdapter(RuleAdapter):
-    """SigmaHQ rules stored in src/sigmadft/rules/sigma/."""
+    """SigmaHQ rules stored in rules-anomaly/sigma/."""
 
     name = "sigma"
     rules_subdir = "sigma"

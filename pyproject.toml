@@ -58,7 +58,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-sigmadft = ["rules/**/*.yml", "rules/**/*.yaml", "graph/templates/*.yaml", "web/static/**/*"]
+sigmadft = ["graph/templates/*.yaml", "web/static/**/*"]
 
 # Development tool configurations
 [tool.black]

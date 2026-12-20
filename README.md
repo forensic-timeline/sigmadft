@@ -41,9 +41,9 @@ conda activate sigmadft
 
 ### 2. Get the Code and the Rules
 
-The rules are not part of this repository: `src/sigmadft/rules/` is ignored by
-git, except for its `__init__.py` (the rule model is in
-`src/sigmadft/analyses/detection/rule.py`).
+The detection rules are not part of this repository. They are data, kept in the
+folder `rules-anomaly/` at the repository root (ignored by git), with one
+subfolder per rule source.
 
 ```bash
 # Clone the repository
@@ -53,17 +53,17 @@ cd sigmadft
 
 The Atlas rules (rule source `atlas`, the default) come from
 [forensic-timeline/atlas](https://github.com/forensic-timeline/atlas). Clone it
-into `src/sigmadft/rules/atlas`, where SigmaDFT reads them from:
+into `rules-anomaly/atlas`, where SigmaDFT reads them from:
 
 ```bash
-git clone https://github.com/forensic-timeline/atlas.git src/sigmadft/rules/atlas
+git clone https://github.com/forensic-timeline/atlas.git rules-anomaly/atlas
 ```
 
 The Sigma rules (rule source `sigma`, also used by `all`) are read from
-`src/sigmadft/rules/sigma/`. Pick the rule folders that fit your timeline from
+`rules-anomaly/sigma/`. Pick the rule folders that fit your timeline from
 [SigmaHQ `rules/`](https://github.com/SigmaHQ/sigma/tree/master/rules), for
 example `linux` and `web` for Linux servers with web logs. Every `*.yml` file
-under `src/sigmadft/rules/sigma/` is loaded, in any subfolder.
+under `rules-anomaly/sigma/` is loaded, in any subfolder.
 
 ```bash
 # Download only the chosen folders of the SigmaHQ repository
@@ -71,22 +71,32 @@ git clone --depth 1 --filter=blob:none --sparse https://github.com/SigmaHQ/sigma
 git -C sigmahq sparse-checkout set rules/linux rules/web
 
 # Copy them into the Sigma rule folder
-mkdir -p src/sigmadft/rules/sigma
-cp -r sigmahq/rules/linux sigmahq/rules/web src/sigmadft/rules/sigma/
+mkdir -p rules-anomaly/sigma
+cp -r sigmahq/rules/linux sigmahq/rules/web rules-anomaly/sigma/
 ```
 
 Without this folder only `-s atlas` works.
 
+SigmaDFT looks for the rules folder in this order: the option `-r`/`--rules`,
+the environment variable `SIGMADFT_RULES`, `rules-anomaly/` in the current
+folder, then `rules-anomaly/` at the repository root. So the rules can also be
+kept anywhere else:
+
+```bash
+sigmadft -i timeline.csv -o results.json -s all --rules /path/to/my-rules
+```
+
 ### 3. Install SigmaDFT
 
 ```bash
-# Editable install (recommended): changes to the code and to the rules
-# take effect without reinstalling
+# Editable install (recommended): changes to the code take effect without
+# reinstalling
 pip install -e .
 ```
 
-A regular `pip install .` copies only the rules that are in `src/sigmadft/rules/`
-at install time, so install again after adding or changing rules.
+The rules are read from their folder on every run, so adding or changing rules
+never needs a reinstall. With a regular `pip install .`, run SigmaDFT from the
+repository root, or point to the rules with `--rules` or `SIGMADFT_RULES`.
 
 ### 4. Optional: Log Graph and Web App
 
@@ -214,6 +224,7 @@ sigmadft -h
 | `-o`, `--output_path` | Yes | Output file. The format follows the extension: `.json` or `.csv`. |
 | `-s`, `--rule-source` | No | Rule source: `atlas` (default), `sigma`, or `all` (both). See [Rule Sources](#rule-sources). |
 | `-d`, `--decode` | No | Decode encoded payloads before matching. See [Payload Decoding](#payload-decoding). |
+| `-r`, `--rules` | No | Folder of the detection rules (with `atlas/` and `sigma/`). Default: `SIGMADFT_RULES`, else `rules-anomaly/`. |
 
 ### Basic Commands
 
@@ -232,7 +243,7 @@ sigmadft -i timeline.csv -o all_results.csv   -s all     # Atlas + SigmaHQ rules
 
 ### Rule Sources
 
-Rules live in `src/sigmadft/rules/`, one folder per source. Each source has a
+Rules live in `rules-anomaly/`, one folder per source. Each source has a
 rule adapter (`src/sigmadft/analyses/detection/adapters/`) that converts its rule format into the
 internal SigmaDFT rule model, so the rest of the pipeline is the same for every
 source.
@@ -372,7 +383,7 @@ Each high-level event has the following fields:
 | `id` | Line number of the row in the input CSV |
 | `date_time_min`, `date_time_max` | Event timestamp (range) |
 | `evidence_message` | `message` of the matching row |
-| `type_candidate` | Every rule that matched the row, keyed by rule file (relative to `src/sigmadft/rules/`), each with `type`, `source` (`atlas`/`sigma`) and `level` (`null` if the rule has none) |
+| `type_candidate` | Every rule that matched the row, keyed by rule file (relative to the rules folder, e.g. `atlas/rules/...`, `sigma/...`), each with `type`, `source` (`atlas`/`sigma`) and `level` (`null` if the rule has none) |
 | `type` | Event type (Atlas: `high_level_event.type`; Sigma: rule `title`) |
 | `description` | Event description (Atlas: filled template; Sigma: rule `description`) |
 | `category` | Rule category (Sigma: `logsource` category/service/product) |

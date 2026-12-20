@@ -285,7 +285,7 @@ class Rule:
     is_sigma_rule: bool = field(default=False)
     # Rule source / adapter name ("atlas", "sigma")
     source: str = field(default="atlas")
-    # Rule file path relative to src/sigmadft/rules/ (forward slashes), set in main.py
+    # Rule file path relative to the rules folder (rules_root(); forward slashes), set by load_rules
     rule_file: str = field(default="")
     # Optional per-event key selector (Sigma adapter): event -> List[KeyDefinition]
     key_selector: Optional[Callable[[Any], List[KeyDefinition]]] = field(default=None, repr=False)

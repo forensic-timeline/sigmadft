@@ -13,7 +13,7 @@ from typing import Callable, List, Optional
 
 from sigmadft.analyses.detection import analyzer
 from sigmadft.analyses.detection.adapters import ADAPTERS, get_adapter
-from sigmadft.analyses.detection.adapters.base import RULES_ROOT
+from sigmadft.analyses.detection.adapters.base import rules_root, set_rules_root  # noqa: F401
 from sigmadft.analyses.detection.levels import UNRECOGNIZED
 from sigmadft.analyses.detection.low_timeline import LowLevelTimeline
 from sigmadft.analyses.detection.merge import MergeHighLevelTimeline, unrecognized_timeline
@@ -21,7 +21,6 @@ from sigmadft.analyses.detection.rule import Rule
 from sigmadft.core.csv_reader import CSVReader
 from sigmadft.core.timeline import HighLevelTimeline
 
-RULES_DIR = RULES_ROOT
 RULE_SOURCES = list(ADAPTERS) + ["all"]
 
 Log = Callable[[str], None]
@@ -50,9 +49,10 @@ def load_rules(rule_source: str, log: Log = _quiet) -> List[Rule]:
     log(f"Running analysis with rule source '{rule_source}' ({len(files)} rules)")
     log("Loading YAML rules ...")
 
+    root = rules_root()
     rules: List[Rule] = []
     for adapter, path in files:
-        display_path = os.path.relpath(path, RULES_DIR)
+        display_path = os.path.relpath(path, root)
         if not os.path.exists(path):
             log(f"Warning: Rule file not found: {path}")
             continue

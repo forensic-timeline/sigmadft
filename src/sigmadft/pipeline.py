@@ -24,8 +24,8 @@ sigmadft/analyses/reconstruction) and the shared parts in sigmadft/core; this
 module only gathers them under one name.
 """
 
-from sigmadft.analyses.detection.detect import (RULE_SOURCES, RULES_DIR, build_low_timeline,  # noqa: F401
-                                                 detect, detected_count, load_rules)
+from sigmadft.analyses.detection.detect import (RULE_SOURCES, build_low_timeline, detect,  # noqa: F401
+                                                 detected_count, load_rules, rules_root, set_rules_root)
 from sigmadft.analyses.detection.levels import NO_LEVEL, RULE_LEVELS, UNRECOGNIZED, event_level  # noqa: F401
 from sigmadft.analyses.detection.merge import unrecognized_timeline  # noqa: F401
 from sigmadft.analyses.reconstruction.grouping import HLE_LEVELS, check_levels, reconstruct  # noqa: F401
