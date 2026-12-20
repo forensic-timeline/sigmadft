@@ -361,13 +361,16 @@ that may create it. Under `relations`, each type has a role (`actor`, `target`,
 relationship it is not registered for is refused when it is loaded. The graph
 writer, the analyses and the web app read this file, so a new kind of log is a
 new graph rule plus its entries in the schema, without code changes.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to add a graph rule, an analysis
+or a detection rule.
 
 *New case…* in the web app does steps 1–2 for you (it also creates the database).
 Each analysis is one folder in `src/sigmadft/analyses/` with a `plugin.py`; to
 add one, copy `src/sigmadft/analyses/_template/`. Results are written to
 `results/` (in the folder that mirrors the dataset under `dataset/`).
 
-The unit tests (no Neo4j needed) are in `tests/`, one file per analysis:
+The unit tests (no Neo4j needed) are in `tests/`: one file per analysis in
+`tests/analyses/`, and the graph schema tests in `tests/graph/test_schema.py`:
 
 ```bash
 python -m unittest discover -s tests -t . -v
