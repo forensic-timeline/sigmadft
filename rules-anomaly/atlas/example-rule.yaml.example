@@ -2,9 +2,9 @@
 # Source repository: https://github.com/forensic-timeline/atlas
 # Original file:     rules/linux/debian/linux/custom_susp/lnx_session_opened.yml
 # The full rule set: git clone https://github.com/forensic-timeline/atlas.git
-# SigmaDFT loads Atlas rules from rules-anomaly/atlas/rules/ (this example file is
-# not loaded); every key source (extract_...) must exist in
-# src/sigmadft/analyses/detection/extractors.py.
+# This file is not loaded (extension .example). To use a rule like this, save it
+# as a .yml file under rules-anomaly/atlas/rules/; every key source (extract_...)
+# must exist in src/sigmadft/analyses/detection/extractors.py.
 
 title: Linux Session Opened
 id: d7a3f8b5-2e9c-4f1d-8b6a-5c7e9f2a4d8b

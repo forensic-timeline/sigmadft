@@ -50,9 +50,9 @@ rules-anomaly/*
 !rules-anomaly/atlas/
 !rules-anomaly/sigma/
 rules-anomaly/atlas/*
-!rules-anomaly/atlas/example-rule.yaml
+!rules-anomaly/atlas/example-rule.yaml.example
 rules-anomaly/sigma/*
-!rules-anomaly/sigma/example-rule.yaml
+!rules-anomaly/sigma/example-rule.yaml.example
 
 # ===== File lokal =====
 /db.json

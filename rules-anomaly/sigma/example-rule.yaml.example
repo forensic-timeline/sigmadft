@@ -2,7 +2,8 @@
 # Source repository: https://github.com/SigmaHQ/sigma
 # Original file:     rules/web/webserver_generic/web_path_traversal_exploitation_attempt.yml
 # More rules:        https://github.com/SigmaHQ/sigma/tree/master/rules
-# SigmaDFT loads every *.yml / *.yaml under rules-anomaly/sigma/ (this example included).
+# This file is not loaded (extension .example). SigmaDFT loads every *.yml / *.yaml
+# under rules-anomaly/sigma/: save a rule like this as a .yml file there to use it.
 
 title: Path Traversal Exploitation Attempts
 id: 7745c2ea-24a5-4290-b680-04359cb84b35

@@ -44,9 +44,10 @@ conda activate sigmadft
 The detection rules are not part of this repository. They are data, kept in the
 folder `rules-anomaly/` at the repository root, with one subfolder per rule
 source. Only one example rule per source is in the repository
-(`rules-anomaly/atlas/example-rule.yaml`, `rules-anomaly/sigma/example-rule.yaml`,
-each naming the repository it comes from); everything else in that folder is
-ignored by git.
+(`rules-anomaly/atlas/example-rule.yaml.example`,
+`rules-anomaly/sigma/example-rule.yaml.example`, each naming the repository it
+comes from). The `.example` extension keeps them out of the detection; everything
+else in that folder is ignored by git.
 
 ```bash
 # Clone the repository
