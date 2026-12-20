@@ -362,7 +362,7 @@ class Cases:
                 job.set_step(0, f"Creating database {db}…")
                 s.run(f"CREATE DATABASE `{db}` IF NOT EXISTS WAIT 120 SECONDS").consume()
             job.set_step(1, f"Reading {csv_path.name}…")
-            extractor = Extractor(config.TEMPLATES_DIR, decode=decode)
+            extractor = Extractor(config.templates_dir(), decode=decode)
             records = read_records(str(csv_path), extractor)
             job.write(f"{len(records)} log lines read")
             job.set_step(2, f"Writing {len(records):,} events to the graph…")

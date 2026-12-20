@@ -72,7 +72,26 @@ NEO4J_PASSWORD = _conn["password"]
 # Only databases with this prefix may be read or written by sigmadft.graph
 DATABASE_PREFIX = "sigmadft-"
 
-TEMPLATES_DIR = Path(__file__).parent / "templates"
+# Graph rules (YAML templates, one per kind of log: rows -> nodes and relationships).
+# Kept in rules-graph/ at the project root, found in this order:
+#   1. the CLI option --templates
+#   2. environment variable SIGMADFT_GRAPH_RULES
+#   3. rules-graph/ in the current folder
+#   4. rules-graph/ in the project root
+GRAPH_RULES_FOLDER = "rules-graph"
+GRAPH_RULES_ENV = "SIGMADFT_GRAPH_RULES"
+
+
+def templates_dir() -> Path:
+    """The folder of the graph rules (see the search order above). When none
+    exists, the project root one, so that messages name the expected place."""
+    env = os.environ.get(GRAPH_RULES_ENV)
+    if env:
+        return Path(env).resolve()
+    for candidate in (Path.cwd() / GRAPH_RULES_FOLDER, PROJECT_ROOT / GRAPH_RULES_FOLDER):
+        if candidate.is_dir():
+            return candidate.resolve()
+    return PROJECT_ROOT / GRAPH_RULES_FOLDER
 
 # Entity node label -> unique key property (MERGE key + uniqueness constraint)
 ENTITY_KEYS = {

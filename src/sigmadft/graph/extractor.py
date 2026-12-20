@@ -2,7 +2,7 @@
 
 """Turn Plaso CSV rows into graph records using YAML extraction templates.
 
-A template (templates/*.yaml) declares which rows it handles (`detect`), the
+A template (rules-graph/*.yaml at the project root) declares which rows it handles (`detect`), the
 fields to extract (template-level `fields` for every row, plus `patterns`
 tried in order, first match wins) and the relations between the event and
 entity nodes. No Cypher lives in templates: the writer builds it.

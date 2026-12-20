@@ -42,8 +42,11 @@ conda activate sigmadft
 ### 2. Get the Code and the Rules
 
 The detection rules are not part of this repository. They are data, kept in the
-folder `rules-anomaly/` at the repository root (ignored by git), with one
-subfolder per rule source.
+folder `rules-anomaly/` at the repository root, with one subfolder per rule
+source. Only one example rule per source is in the repository
+(`rules-anomaly/atlas/example-rule.yaml`, `rules-anomaly/sigma/example-rule.yaml`,
+each naming the repository it comes from); everything else in that folder is
+ignored by git.
 
 ```bash
 # Clone the repository
@@ -340,6 +343,13 @@ python -m sigmadft.analyses list                       # every analysis and its 
 python -m sigmadft.analyses status sample              # what has run on the case sigmadft-sample
 python -m sigmadft.analyses run community sample --param algorithm=leiden
 ```
+
+The log graph is built by the graph rules in `rules-graph/` (part of this
+repository): one YAML file per kind of log (`web.yaml`, `auth.yaml`,
+`syslog.yaml`) that turns its rows into nodes and relationships. To support
+another kind of log, add a file there. The folder is found in this order: the
+option `--templates`, the environment variable `SIGMADFT_GRAPH_RULES`,
+`rules-graph/` in the current folder, then `rules-graph/` at the repository root.
 
 *New case…* in the web app does steps 1–2 for you (it also creates the database).
 Each analysis is one folder in `src/sigmadft/analyses/` with a `plugin.py`; to

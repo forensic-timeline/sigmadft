@@ -61,7 +61,10 @@ def main(argv=None) -> int:
                         help="Delete all nodes of the target database before import")
     parser.add_argument("--no-decode", action="store_true", help="Do not decode payloads")
     parser.add_argument("--dry-run", action="store_true", help="Extract only, do not touch Neo4j")
-    parser.add_argument("--templates", default=str(config.TEMPLATES_DIR))
+    parser.add_argument("--templates", default=None, metavar="FOLDER",
+                        help="Folder of the graph rules (YAML templates). Default: the "
+                        "environment variable SIGMADFT_GRAPH_RULES, else rules-graph/ in "
+                        "the current folder or in the project root.")
     parser.add_argument("--uri", default=config.NEO4J_URI)
     parser.add_argument("--user", default=config.NEO4J_USER)
     parser.add_argument("--password", default=config.NEO4J_PASSWORD)
@@ -76,7 +79,10 @@ def main(argv=None) -> int:
             parser.error(str(e))
 
     start = time.time()
-    extractor = Extractor(Path(args.templates), decode=not args.no_decode)
+    templates = Path(args.templates) if args.templates else config.templates_dir()
+    if not templates.is_dir():
+        parser.error(f"Graph rules folder not found: {templates}")
+    extractor = Extractor(templates, decode=not args.no_decode)
     print(f"Templates: {', '.join(t.source for t in extractor.templates)}")
     records = read_records(args.input, extractor)
     print(f"Read {len(records)} rows from {args.input}")

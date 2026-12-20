@@ -44,8 +44,15 @@ __MACOSX/
 *.img
 
 # ===== Rule (dikelola di repo atlas terpisah) =====
-# Rule deteksi (data dari repo atlas dan SigmaHQ, diisi tiap pengguna)
-rules-anomaly/
+# Rule deteksi (data dari repo atlas dan SigmaHQ, diisi tiap pengguna);
+# hanya contoh rule per sumber yang ikut git
+rules-anomaly/*
+!rules-anomaly/atlas/
+!rules-anomaly/sigma/
+rules-anomaly/atlas/*
+!rules-anomaly/atlas/example-rule.yaml
+rules-anomaly/sigma/*
+!rules-anomaly/sigma/example-rule.yaml
 
 # ===== File lokal =====
 /db.json
