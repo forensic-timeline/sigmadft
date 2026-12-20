@@ -82,9 +82,21 @@ GRAPH_RULES_FOLDER = "rules-graph"
 GRAPH_RULES_ENV = "SIGMADFT_GRAPH_RULES"
 
 
+_templates_override = None
+
+
+def set_templates_dir(path) -> None:
+    """Use this folder of graph rules (the CLI option --templates; None = back to
+    the search order). The graph schema (rules-graph/_schema.yaml) follows it."""
+    global _templates_override
+    _templates_override = Path(path).resolve() if path else None
+
+
 def templates_dir() -> Path:
     """The folder of the graph rules (see the search order above). When none
     exists, the project root one, so that messages name the expected place."""
+    if _templates_override:
+        return _templates_override
     env = os.environ.get(GRAPH_RULES_ENV)
     if env:
         return Path(env).resolve()
@@ -93,17 +105,7 @@ def templates_dir() -> Path:
             return candidate.resolve()
     return PROJECT_ROOT / GRAPH_RULES_FOLDER
 
-# Entity node label -> unique key property (MERGE key + uniqueness constraint)
-ENTITY_KEYS = {
-    "IPAddress": "ip",
-    "User": "username",
-    "Page": "path",
-}
-# UserAgent, Service and LogFile are not nodes (decision 2026-12-08): the values
-# stay as Event properties (user_agent, service, log_file / display_name).
-
-# Event sub-labels allowed in templates (every event also gets :Event)
-EVENT_LABELS = {"HTTPRequest", "AuthEvent", "SystemEvent"}
+# Labels and relationships of the graph: rules-graph/_schema.yaml (graph/schema.py)
 
 # Rows per write transaction (UNWIND). 10,000 is well inside Neo4j's
 # transaction memory for sigmadft.graph rows and needs 10x fewer transactions.

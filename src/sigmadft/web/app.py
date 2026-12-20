@@ -355,6 +355,17 @@ def _try_connection(conn: Dict[str, str]):
         raise HTTPException(status_code=400, detail=f"Cannot connect to {conn['uri']}: {_error_text(e)}")
 
 
+@app.get("/api/schema")
+def api_schema():
+    """Graph schema (rules-graph/_schema.yaml): main label order, colours, names,
+    event / actor labels, structural relationships."""
+    from sigmadft.graph import schema as graph_schema
+    try:
+        return graph_schema.current().to_json()
+    except graph_schema.SchemaError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.get("/api/connection")
 def get_connection() -> Dict[str, Any]:
     """Current connection, without the password."""

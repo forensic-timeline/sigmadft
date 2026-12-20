@@ -26,7 +26,7 @@ SAMPLES = 500
 MIN_SAMPLES = 50
 WORK = 4e8
 SEED = 20261202
-STRUCTURAL = ("NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE")
+# Structural relationships come from the graph schema (structural_relations)
 _M32 = 0xFFFFFFFF
 
 
@@ -117,7 +117,9 @@ class Centrality(Analysis):
         ctx.step(0, "Reading the case graph…")
         graph = ctx.graph()
         n = graph.n
-        src, dst = graph.edges(STRUCTURAL if actor_network else ())
+        from sigmadft.graph import schema as graph_schema
+        structural = graph_schema.current().structural_relations
+        src, dst = graph.edges(structural if actor_network else ())
         g = igraph.Graph(n=n, edges=np.column_stack((src, dst)).astype(np.int64), directed=False)
         g.simplify(multiple=True, loops=True)
         links = g.ecount()

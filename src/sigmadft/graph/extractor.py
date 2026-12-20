@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-from sigmadft.graph.config import ENTITY_KEYS, EVENT_LABELS
+from sigmadft.graph import schema as graph_schema
 
 # Plaso CSV columns
 COLUMNS = ["datetime", "timestamp_desc", "source", "source_long",
@@ -66,13 +66,12 @@ class Endpoint:
     field: Optional[str] = None
 
     @classmethod
-    def parse(cls, spec: Any, where: str) -> "Endpoint":
+    def parse(cls, spec: Any, where: str, reg: "Register") -> "Endpoint":
         if spec == "event":
             return cls(None)
         if isinstance(spec, dict) and len(spec) == 1:
             label, fld = next(iter(spec.items()))
-            if label not in ENTITY_KEYS:
-                raise ValueError(f"{where}: unknown entity label '{label}'")
+            reg.entity(label)
             return cls(label, fld)
         raise ValueError(f"{where}: invalid relation end {spec!r}")
 
@@ -84,15 +83,32 @@ class RelationSpec:
     end: Endpoint
 
 
-def _parse_relations(specs: List[Dict], where: str) -> List[RelationSpec]:
+@dataclass
+class Register:
+    """What one graph rule file may create, as rules-graph/_schema.yaml registers it."""
+    schema: "graph_schema.Schema"
+    rule: str                                   # file name, e.g. web.yaml
+
+    def entity(self, label: str) -> str:
+        return self.schema.check_node(self.rule, label, entity=True)
+
+    def event(self, label: str) -> str:
+        return self.schema.check_node(self.rule, label, entity=False)
+
+    def relation(self, rel_type: str) -> None:
+        self.schema.check_relation(self.rule, rel_type)
+
+
+def _parse_relations(specs: List[Dict], where: str, reg: Register) -> List[RelationSpec]:
     relations = []
     for spec in specs or []:
         rel_type = spec.get("type", "")
         if not _REL_TYPE.match(rel_type):
             raise ValueError(f"{where}: invalid relation type '{rel_type}'")
-        relations.append(RelationSpec(Endpoint.parse(spec.get("from"), where),
+        reg.relation(rel_type)
+        relations.append(RelationSpec(Endpoint.parse(spec.get("from"), where, reg),
                                       rel_type,
-                                      Endpoint.parse(spec.get("to"), where)))
+                                      Endpoint.parse(spec.get("to"), where, reg)))
     return relations
 
 
@@ -103,14 +119,14 @@ class KnownEntitySpec:
     label: str
 
 
-def _parse_known(specs: List[Dict], where: str) -> List[KnownEntitySpec]:
+def _parse_known(specs: List[Dict], where: str, reg: Register) -> List[KnownEntitySpec]:
     known = []
     for spec in specs or []:
         rel_type, label = spec.get("type", ""), spec.get("to", "")
         if not _REL_TYPE.match(rel_type):
             raise ValueError(f"{where}: invalid relation type '{rel_type}'")
-        if label not in ENTITY_KEYS:
-            raise ValueError(f"{where}: unknown entity label '{label}'")
+        reg.relation(rel_type)
+        reg.entity(label)
         known.append(KnownEntitySpec(spec.get("field", ""), rel_type, label))
     return known
 
@@ -179,18 +195,20 @@ class Template:
     source: str = ""
 
     @classmethod
-    def load(cls, path: Path) -> "Template":
+    def load(cls, path: Path, schema: "graph_schema.Schema") -> "Template":
+        """Read one template, checking its labels and relationships against the
+        register of the graph schema (rules-graph/_schema.yaml, `rules`)."""
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         where = path.name
+        reg = Register(schema, path.name)
         event_label = data.get("event_label", "SystemEvent")
         fallback_label = data.get("fallback_label", event_label)
         for label in (event_label, fallback_label):
-            if label not in EVENT_LABELS:
-                raise ValueError(f"{where}: unknown event label '{label}'")
+            reg.event(label)
         detect = data.get("detect") or {}
         patterns = [
             Pattern(name, re.compile(p["regex"]), p.get("fields") or {},
-                    _parse_relations(p.get("relations"), f"{where}:{name}"))
+                    _parse_relations(p.get("relations"), f"{where}:{name}", reg))
             for name, p in (data.get("patterns") or {}).items()
         ]
         return cls(
@@ -201,9 +219,9 @@ class Template:
             parsers=detect.get("parser_equals") or [],
             filenames=[f.lower() for f in detect.get("filename_contains") or []],
             fields={k: re.compile(v) for k, v in (data.get("fields") or {}).items()},
-            relations=_parse_relations(data.get("relations"), where),
+            relations=_parse_relations(data.get("relations"), where, reg),
             patterns=patterns,
-            known=_parse_known(data.get("known_entity_relations"), where),
+            known=_parse_known(data.get("known_entity_relations"), where, reg),
             source=where,
         )
 
@@ -226,8 +244,12 @@ class GraphRecord:
 
 class Extractor:
     def __init__(self, templates_dir: Path, decode: bool = True):
+        # rules-graph/_schema.yaml (built-in default without it); files starting
+        # with "_" are not templates
+        self.schema = graph_schema.load(Path(templates_dir))
         self.templates = sorted(
-            (Template.load(p) for p in Path(templates_dir).glob("*.yaml")),
+            (Template.load(p, self.schema) for p in Path(templates_dir).glob("*.yaml")
+             if not p.name.startswith("_")),
             key=lambda t: (t.order, t.source),
         )
         self.decode = None
@@ -303,7 +325,7 @@ class Extractor:
         for rec in records:
             for start, _, end in rec.relations:
                 for label, value in (start, end):
-                    if label in ENTITY_KEYS:
+                    if label != "Event":          # an entity end
                         known_keys.setdefault(label, set()).add(str(value))
         added = 0
         for rec in records:

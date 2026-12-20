@@ -14,13 +14,19 @@ const THEMES = {
   dark: { palette: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#0ca30c", "#9085e9", "#e66767"],
           other: "#8a8984", edge: "#55554f", canvas: "#1a1a19", ink: "#f0efec" },
 };
-const LABEL_SLOT = { HTTPRequest: 0, AuthEvent: 1, SystemEvent: 2, IPAddress: 3,
-                     User: 4, Page: 5, HighLevelEvent: 6, UserAgent: 7 };
+// Graph schema (rules-graph/_schema.yaml, GET api/schema, applySchema): label colours,
+// main label order, node names, event / actor labels, structural relationships.
+// The defaults are the shipped schema, so the page also works without the endpoint.
+// label colours per theme (hex)
+let LABEL_COLOR = {
+  light: { HTTPRequest: "#2a78d6", AuthEvent: "#eb6834", SystemEvent: "#1baf7a", IPAddress: "#eda100", User: "#e87ba4", Page: "#008300", HighLevelEvent: "#6250d6", UserAgent: "#e34948" },
+  dark: { HTTPRequest: "#3987e5", AuthEvent: "#d95926", SystemEvent: "#199e70", IPAddress: "#c98500", User: "#d55181", Page: "#0ca30c", HighLevelEvent: "#9085e9", UserAgent: "#e66767" },
+};
 const FLAG = { detected: 1, anomaly: 2, unrecognized: 4 };
 // Large case: layout starts without the sequence/containment relationships and
 // without drawing relationships
 const LARGE_NODES = 100000;
-const NOT_ACTOR = new Set(["NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE"]);
+let NOT_ACTOR = new Set(["NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE"]);
 // cosmos.gl computes the link force per node in one GPU pass over its links:
 // a hub with ±430k relationships (ait-v2-wheeler: the dirb IP and its user
 // agent) keeps that pass busy past the Windows GPU timeout (TDR, ±2 s), the
@@ -80,7 +86,7 @@ function rgba(hex, alpha = 1) {
   const v = parseInt(hex.slice(1), 16);
   return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255, alpha];
 }
-function labelColor(name) { return name in LABEL_SLOT ? T.palette[LABEL_SLOT[name]] : T.other; }
+function labelColor(name) { return LABEL_COLOR[T === THEMES.dark ? "dark" : "light"][name] || T.other; }
 function nodeLabel(i) { return state.s.meta.labels[state.s.nodeLabel[i]]; }
 function nodeColor(i) {
   if (state.colorMode === "anomaly") return state.s.nodeFlags[i] & FLAG.anomaly ? T.palette[7] : T.other;
@@ -93,13 +99,17 @@ function setStatus(text, error = false) {
 function shorten(s, n) { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
 // Main label of a node = first of LABEL_ORDER it has; names as in fullCaption
-const LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
-                     "User", "Page", "UserAgent", "Service", "LogFile", "Event"];
+let LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
+                   "User", "Page", "UserAgent", "Service", "LogFile", "Event"];
+let CAPTION_KEYS = { IPAddress: "ip", User: "username", Page: "path", UserAgent: "value",
+                     Service: "name", LogFile: "path" };
 function primaryLabel(labels) { return LABEL_ORDER.find((l) => labels.includes(l)) || labels[0] || "Node"; }
 function fullCaption(labels, p) {
   if (!p) return "(not found)";
   if (primaryLabel(labels) === "HighLevelEvent") return `HLE ${p.hle_id}: ${p.type ?? ""}`;
   if ("event_id" in p) return `LLE ${p.event_id}: ${p.sigmadft_type || p.pattern || p.log_type || ""}`;
+  const key = CAPTION_KEYS[primaryLabel(labels)];
+  if (key && p[key] != null) return String(p[key]);
   return String(p.ip ?? p.username ?? p.path ?? p.value ?? p.name ?? Object.values(p)[0] ?? "");
 }
 
@@ -1572,7 +1582,7 @@ async function runLayoutAlgo(fromForce = false) {
   const src = new Uint32Array(m), dst = new Uint32Array(m);
   for (let e = 0, k = 0; e < s.m; e++) if (shown(e)) { src[k] = local[s.src[e]]; dst[k++] = local[s.dst[e]]; }
   const rankOf = s.meta.labels.map((l) => { const r = LABEL_ORDER.indexOf(l); return r < 0 ? LABEL_ORDER.length : r; });
-  const actorOf = s.meta.labels.map((l) => (l === "IPAddress" || l === "User" ? 1 : 0));
+  const actorOf = s.meta.labels.map((l) => (ACTOR_LABELS.has(l) ? 1 : 0));
   const rank = new Uint8Array(n), kind = new Uint8Array(n), actor = new Uint8Array(n), time = new Float64Array(n);
   const tMin = state.times ? state.times.tMin : null, cr = commResult();
   const comm = algo === "circular" && opts.order === "community" && cr ? new Int32Array(n) : null;
@@ -2295,8 +2305,8 @@ function bindTimeline() {
 // of the structure it was made on, details per row for the inspector). The filters
 // only choose the rows (the actors shown in the graph). Shown in the Actors tab of
 // the timeline and as a block of the inspector.
-const EVENT_LABEL_NAMES = ["HTTPRequest", "AuthEvent", "SystemEvent", "Event"];
-const ACTOR_LABELS = new Set(["IPAddress", "User"]);
+let EVENT_LABEL_NAMES = ["HTTPRequest", "AuthEvent", "SystemEvent", "Event"];
+let ACTOR_LABELS = new Set(["IPAddress", "User"]);
 const actors = { db: null, table: null, rows: null, busy: false, error: "" };
 
 function profileShown() { return !!state.db && actors.db === state.db; }
@@ -2933,8 +2943,7 @@ function bindPath() {
 // NodeScores result (/api/analyses/centrality/<case>/scores, one value per node
 // index of the structure it was computed on). The filters only filter the table.
 // Shown in the Centrality tab of the timeline and as a block of the inspector.
-const CENT_STRUCT = new Set(["NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE"]);
-const ENTITY_NAMES = new Set(["IPAddress", "User", "Page", "UserAgent", "Service"]);
+let ENTITY_NAMES = new Set(["IPAddress", "User", "Page", "UserAgent", "Service"]);
 const CENT_METRICS = ["degree", "betweenness", "pagerank", "closeness"];
 const CENT_NOUN = { entities: "entities", events: "events", other: "other nodes" };
 const CENT_EXPORT_FIELDS = ["node", "node_type", "degree", "degree_norm", "betweenness", "betweenness_norm",
@@ -4719,12 +4728,38 @@ function bindNewCase() {
 
 const LOCKED_CASE = new URLSearchParams(location.search).get("case");
 
-bind();
-if (LOCKED_CASE) {
-  $("btn-case").disabled = true;
-  $("btn-case").title = "This view shows one case only";
-  document.title = `${LOCKED_CASE}: full graph · SigmaDFT`;
-  openCase(LOCKED_CASE).catch((e) => { hideLoader(); setStatus(`Could not open ${LOCKED_CASE}: ${e.message}`, true); });
-} else {
-  openCasePicker();
+// Graph schema from the server (the defaults above stay when it cannot be read)
+function applySchema(sc) {
+  LABEL_COLOR = { light: { ...sc.colors.light }, dark: { ...sc.colors.dark } };
+  LABEL_ORDER = [...sc.label_order];
+  CAPTION_KEYS = { ...sc.caption_keys };
+  NOT_ACTOR = new Set(sc.structural_relations);
+  EVENT_LABEL_NAMES = [...sc.event_labels];
+  ACTOR_LABELS = new Set(sc.actor_labels);
+  // the Centrality "Entities" choice: entity labels plus the legacy ones (names known)
+  ENTITY_NAMES = new Set([...sc.entity_labels,
+    ...Object.keys(sc.caption_keys).filter((l) => !sc.entity_labels.includes(l) && l !== "LogFile")]);
+  GraphFilters.setEventLabels(sc.event_labels);
 }
+
+async function loadSchema() {
+  try {
+    const r = await fetch("api/schema");
+    if (r.ok) applySchema(await r.json());
+    else console.warn(`Graph schema: ${r.status} ${await r.text()}`);
+  } catch (e) {
+    console.warn(`Graph schema: ${e.message}`);
+  }
+}
+
+bind();
+loadSchema().then(() => {
+  if (LOCKED_CASE) {
+    $("btn-case").disabled = true;
+    $("btn-case").title = "This view shows one case only";
+    document.title = `${LOCKED_CASE}: full graph · SigmaDFT`;
+    openCase(LOCKED_CASE).catch((e) => { hideLoader(); setStatus(`Could not open ${LOCKED_CASE}: ${e.message}`, true); });
+  } else {
+    openCasePicker();
+  }
+});

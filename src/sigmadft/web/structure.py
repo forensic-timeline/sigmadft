@@ -28,7 +28,7 @@ Binary layout (version 1):
 Node order = the order of the Neo4j node query; the Neo4j internal id of each
 node index is kept next to the cache (<file>.ids, int64[n]) so that a later
 drill-down can load the selected nodes, but it is not sent to the browser.
-Main label = the first of LABEL_ORDER the node has (as primaryLabel in app.js);
+Main label = the first label of the graph schema's label_order the node has (as primaryLabel in app.js);
 anomaly = same rule as isAnomaly in app.js / pipeline.event_level.
 
 Cache: one file per database in results/.graph-structure/, valid while the
@@ -52,9 +52,12 @@ from sigmadft.pipeline import RULE_LEVELS, UNRECOGNIZED, event_level
 
 MAGIC = b"SDGS"
 VERSION = 1
-# Same order as LABEL_ORDER in static/app.js (main label of a node)
-LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
-               "User", "Page", "UserAgent", "Service", "LogFile", "Event"]
+# Main label order and node names come from the graph schema
+# (rules-graph/_schema.yaml, sigmadft.graph.schema), as in static/app.js
+from sigmadft.graph import schema as graph_schema  # noqa: E402
+
+# Fallback order of name properties (nodes of labels the schema does not name)
+CAPTION_FALLBACK = ("ip", "username", "path", "value", "name")
 FLAG_DETECTED, FLAG_ANOMALY, FLAG_UNRECOGNIZED = 1, 2, 4
 _NOT_ANOMALY = ("informational",)
 
@@ -132,7 +135,10 @@ def caption(labels, p) -> str:
         return f"HLE {text(p.get('hle_id'))}: {text(p.get('type'))}"
     if p.get("has_event_id"):
         return f"LLE {text(p.get('event_id'))}: {p.get('sigmadft_type') or p.get('pattern') or p.get('log_type') or ''}"
-    for k in ("ip", "username", "path", "value", "name", "first"):
+    key = graph_schema.current().caption_keys.get(_main_label(labels))
+    if key and p.get(f"key_{key}") is not None:
+        return text(p[f"key_{key}"])
+    for k in CAPTION_FALLBACK + ("first",):
         if p.get(k) is not None:
             return text(p[k])
     return ""
@@ -150,14 +156,21 @@ def captions(driver, db: str, results_dir: Path, built_at: str, indexes) -> list
         if not 0 <= i < len(ids):
             raise IndexError(f"Node index out of range: {i}")
         wanted.append(ids[i])
+    keys = sorted(set(graph_schema.current().caption_keys.values()))
     with _session(driver, db) as s:
         rows = {r["id"]: r for r in s.run(
             "UNWIND $ids AS id MATCH (n) WHERE id(n) = id "
             "RETURN id(n) AS id, labels(n) AS labels, n.hle_id AS hle_id, n.type AS type, "
             "n.event_id IS NOT NULL AS has_event_id, n.event_id AS event_id, n.sigmadft_type AS sigmadft_type, "
             "n.pattern AS pattern, n.log_type AS log_type, n.ip AS ip, n.username AS username, n.path AS path, "
-            "n.value AS value, n.name AS name, n[head(keys(n))] AS first", ids=wanted)}
-    return [caption(rows[nid]["labels"], dict(rows[nid])) if nid in rows else "(not found)" for nid in wanted]
+            "n.value AS value, n.name AS name, n[head(keys(n))] AS first, "
+            "[k IN $keys | n[k]] AS key_values", ids=wanted, keys=keys)}
+
+    def props(r):
+        p = dict(r)
+        p.update({f"key_{k}": v for k, v in zip(keys, r["key_values"])})
+        return p
+    return [caption(rows[nid]["labels"], props(rows[nid])) if nid in rows else "(not found)" for nid in wanted]
 
 
 def case_stamp(session) -> Dict[str, Any]:
@@ -165,12 +178,18 @@ def case_stamp(session) -> Dict[str, Any]:
     props = dict(case["p"]) if case else {}
     nodes = session.run("MATCH (n) WHERE NOT n:Case RETURN count(n) AS c").single()["c"]
     rels = session.run("MATCH ()-[r]->() RETURN count(r) AS c").single()["c"]
-    return {"imported_at": props.get("imported_at"), "detected_at": props.get("detected_at"),
-            "reconstructed_at": props.get("reconstructed_at"), "nodes": nodes, "relationships": rels}
+    stamp = {"imported_at": props.get("imported_at"), "detected_at": props.get("detected_at"),
+             "reconstructed_at": props.get("reconstructed_at"), "nodes": nodes, "relationships": rels}
+    # the main label of each node follows the schema's label order: a changed order
+    # builds the structure again (the shipped order keeps the stamp of older caches)
+    order = graph_schema.current().label_order
+    if order != graph_schema.Schema(graph_schema.DEFAULT).label_order:
+        stamp["label_order"] = order
+    return stamp
 
 
 def _main_label(labels) -> str:
-    for label in LABEL_ORDER:
+    for label in graph_schema.current().label_order:
         if label in labels:
             return label
     return sorted(labels)[0] if labels else "Node"

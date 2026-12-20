@@ -24,8 +24,8 @@ import numpy as np
 from ..base import Analysis, AnalysisError, Param, Subgraph
 
 MAX_PATHS = 50
-STRUCTURAL = ("NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE")
-EVENT_LABELS = ("HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "Event")
+# Structural relationships and event labels come from the graph schema
+# (rules-graph/_schema.yaml: structural_relations, events) plus HighLevelEvent.
 FLAG_ANOMALY = 2
 
 
@@ -142,14 +142,17 @@ class EventPath(Analysis):
             if i >= graph.n:
                 raise AnalysisError(f"Parameter '{which}': no node {i} (the case has {graph.n:,} nodes).")
 
+        from sigmadft.graph import schema as graph_schema
+        schema = graph_schema.current()
+        event_labels = ("HighLevelEvent",) + schema.all_event_labels
         detected = ctx.case.get("stage") in ("detected", "reconstructed")
         anomaly_only = bool(anomaly_only and detected)
         keep = ~np.isin(graph.edge_type, np.array(
-            [k for k, t in enumerate(graph.rel_types) if actor_network and t in STRUCTURAL], dtype=np.uint8))
+            [k for k, t in enumerate(graph.rel_types) if actor_network and t in schema.structural_relations], dtype=np.uint8))
         eid = np.flatnonzero(keep)
         if anomaly_only:
             event_label = np.isin(np.arange(len(graph.labels)),
-                                  [k for k, l in enumerate(graph.labels) if l in EVENT_LABELS])
+                                  [k for k, l in enumerate(graph.labels) if l in event_labels])
             passable = ~event_label[graph.node_label] | ((graph.node_flags & FLAG_ANOMALY) != 0)
         else:
             passable = np.ones(graph.n, dtype=bool)

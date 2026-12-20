@@ -30,8 +30,8 @@ from ..base import Analysis, NodeLabels, Param, ScoreColumn
 
 SEED = 20261202
 LEIDEN_ITERATIONS = 2   # igraph's default; until stable (-1) gave the same modularity, 8x slower on wheeler
-STRUCTURAL = ("NEXT", "FOLLOWED_BY", "CONTAINS", "FROM_FILE")
-ACTOR_LABELS = ("IPAddress", "User")
+# Structural relationships and actor labels come from the graph schema
+# (rules-graph/_schema.yaml: structural_relations, actor_relations).
 ALGORITHMS = [("louvain", "Louvain"), ("leiden", "Leiden"), ("labelprop", "Label Propagation"),
               ("infomap", "Infomap"), ("components", "Connected components")]
 ALGO_NAMES = dict(ALGORITHMS)
@@ -76,7 +76,9 @@ class CommunityDetection(Analysis):
         ctx.step(0, "Reading the case graph…")
         g = ctx.graph()
         n = g.n
-        src, dst = g.edges(STRUCTURAL if actor_network else ())
+        from sigmadft.graph import schema as graph_schema
+        schema = graph_schema.current()
+        src, dst = g.edges(schema.structural_relations if actor_network else ())
         ua, ub, uw = _pairs(n, src, dst)
         und = igraph.Graph(n=n, edges=np.column_stack((ua, ub)), directed=False)
         und.es["weight"] = uw.tolist()
@@ -118,7 +120,7 @@ class CommunityDetection(Analysis):
         size = size[order]
         # hub: an IP address / user with the most relationships, else the node with the most
         deg = np.bincount(g.src, minlength=n) + np.bincount(g.dst, minlength=n)
-        actor = np.isin(g.node_label, [k for k, l in enumerate(g.labels) if l in ACTOR_LABELS])
+        actor = np.isin(g.node_label, [k for k, l in enumerate(g.labels) if l in schema.actor_labels])
         by = np.lexsort((np.arange(n), -deg, -actor.astype(np.int64), labels))
         lead = np.ones(n, dtype=bool)
         lead[1:] = labels[by][1:] != labels[by][:-1]

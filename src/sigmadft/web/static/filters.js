@@ -31,7 +31,9 @@ const GraphFilters = (() => {
 
   // Kinds from the main label (for the keyword rule, which also covers nodes
   // without a time): Event labels = 1, HighLevelEvent = 2, other = 0
-  const EVENT_LABELS = new Set(["HTTPRequest", "AuthEvent", "SystemEvent", "Event"]);
+  // event labels: graph schema (GET api/schema, setEventLabels); default = the shipped one
+  let EVENT_LABELS = new Set(["HTTPRequest", "AuthEvent", "SystemEvent", "Event"]);
+  function setEventLabels(list) { EVENT_LABELS = new Set(list); }
   function labelKinds(n, nodeLabel, labels) {
     const byLabel = labels.map((l) => (l === "HighLevelEvent" ? KIND_HLE : EVENT_LABELS.has(l) ? KIND_EVENT : KIND_NONE));
     const kind = new Uint8Array(n);
@@ -145,7 +147,7 @@ const GraphFilters = (() => {
            `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
   }
 
-  return { KIND_NONE, KIND_EVENT, KIND_HLE, kinds, labelKinds, keywordMask, eventSpan, timeMask, visible, histogram,
+  return { KIND_NONE, KIND_EVENT, KIND_HLE, setEventLabels, kinds, labelKinds, keywordMask, eventSpan, timeMask, visible, histogram,
            parseTime, formatTime };
 })();
 

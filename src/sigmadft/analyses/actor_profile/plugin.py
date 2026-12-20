@@ -23,9 +23,8 @@ import numpy as np
 
 from ..base import Analysis, Table, TableColumn
 
-ACTOR_RELS = {"IPAddress": ("REQUEST", "CONNECT"), "User": ("PERFORMED",)}
-TARGET_RELS = ("RUN_AS", "RELATED_TO")
-EVENT_LABELS = ("HTTPRequest", "AuthEvent", "SystemEvent", "Event")
+# Actor and target relationships and event labels come from the graph schema
+# (rules-graph/_schema.yaml: actor_relations, target_relations, events).
 LEVELS = ("", "informational", "low", "medium", "high", "critical")
 DETECTED, UNRECOGNIZED = 1, 4
 DETAIL_MAX = 50
@@ -98,6 +97,8 @@ class ActorProfile(Analysis):
     params = []
 
     def run(self, ctx):
+        from sigmadft.graph import schema as graph_schema
+        schema = graph_schema.current()
         ctx.step(0, "Reading the case graph…")
         g, times, attrs = ctx.graph(), ctx.times(), ctx.attrs()
         n, L, R = g.n, g.labels, g.rel_types
@@ -107,15 +108,17 @@ class ActorProfile(Analysis):
         flags = g.node_flags
         src, dst, typ = g.src.astype(np.int64), g.dst.astype(np.int64), g.edge_type.astype(np.int64)
         is_event = np.zeros(len(L), dtype=bool)
-        is_event[[lab[l] for l in EVENT_LABELS if l in lab]] = True
+        is_event[[lab[l] for l in schema.all_event_labels if l in lab]] = True
         allowed = np.zeros((len(L), max(len(R), 1)), dtype=bool)        # [label, type]: an actor relationship
-        for l, rels in ACTOR_RELS.items():
+        for l, rels in schema.actor_relations.items():
             for r in rels:
                 if l in lab and r in rel:
                     allowed[lab[l], rel[r]] = True
         is_target = np.zeros(max(len(R), 1), dtype=bool)
-        is_target[[rel[r] for r in TARGET_RELS if r in rel]] = True
-        user, page, hle = lab.get("User", -1), lab.get("Page", -1), lab.get("HighLevelEvent", -1)
+        is_target[[rel[r] for r in schema.target_relations if r in rel]] = True
+        is_entity = np.zeros(len(L), dtype=bool)          # targets are entity nodes
+        is_entity[[lab[l] for l in schema.entities if l in lab]] = True
+        page, hle = lab.get("Page", -1), lab.get("HighLevelEvent", -1)
         actors = np.flatnonzero(allowed.any(axis=1)[label])
 
         ctx.step(1, f"Profiling {len(actors):,} actors…", 0.0)
@@ -162,7 +165,7 @@ class ActorProfile(Analysis):
         ev, other, rt, into = ev[first_of], other[first_of], rt[first_of], into[first_of]
         ol = label[other]
         linked = into & allowed[ol, rt]
-        target = ~linked & (ol == user) & is_target[rt]
+        target = ~linked & is_entity[ol] & is_target[rt]
         is_page = ~linked & ~target & (ol == page)
         is_hle = ~linked & ~target & ~is_page & (ol == hle)
         cat = np.where(linked, 1, np.where(target, 2, np.where(is_page, 3, np.where(is_hle, 4, 0))))
@@ -193,7 +196,9 @@ class ActorProfile(Analysis):
             wanted.update(k for k, _ in lst)
         wanted = sorted(wanted)
         names = dict(zip(wanted, ctx.captions(wanted))) if wanted else {}
-        actor_name = lambda i: f"{'User' if label[i] == user else 'IP'}: {names[i]}"
+        # "IP: 10.0.0.1", "User: root": the actor kind "ip" is written IP, else the label
+        prefix = {lab[l]: ("IP" if k == "ip" else l) for l, k in schema.actor_kinds.items() if l in lab}
+        actor_name = lambda i: f"{prefix.get(label[i], L[label[i]])}: {names[i]}"
         attr_name = lambda lst, k: lst[k - 1]
 
         rows, details = [], []

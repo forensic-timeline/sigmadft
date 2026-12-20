@@ -53,8 +53,7 @@ MAGIC = b"SDGX"
 VERSION = 1
 BATCH = 10000
 TYPECODES = {"u8": "B", "i32": "i", "u32": "I", "f32": "f", "f64": "d"}
-LABEL_ORDER = ["HighLevelEvent", "HTTPRequest", "AuthEvent", "SystemEvent", "IPAddress",
-               "User", "Page", "UserAgent", "Service", "LogFile", "Event"]
+# Main label order and node names: graph schema (rules-graph/_schema.yaml)
 # Names used by the export itself (a Neo4j property with one of these names is written neo4j_<name>)
 RESERVED = {"label", "labels", "node_type", "shown", "x", "y", "size", "color", "r", "g", "b",
             "anomaly", "detected", "community", "degree", "degree_norm", "betweenness", "betweenness_norm",
@@ -212,7 +211,8 @@ def property_types(session) -> Dict[str, str]:
 
 
 def primary_label(labels: List[str]) -> str:
-    for label in LABEL_ORDER:
+    from sigmadft.graph import schema as graph_schema
+    for label in graph_schema.current().label_order:
         if label in labels:
             return label
     return labels[0] if labels else "Node"
@@ -227,6 +227,10 @@ def full_caption(labels: List[str], p: Dict[str, Any]) -> str:
     if "event_id" in p:
         kind = p.get("sigmadft_type") or p.get("pattern") or p.get("log_type") or ""
         return f"LLE {s(p.get('event_id'))}: {_text(kind)}"
+    from sigmadft.graph import schema as graph_schema
+    key = graph_schema.current().caption_keys.get(primary_label(labels))
+    if key and p.get(key) is not None:
+        return _text(p[key])
     for k in ("ip", "username", "path", "value", "name"):
         if p.get(k) is not None:
             return _text(p[k])

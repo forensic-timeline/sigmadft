@@ -352,6 +352,16 @@ another kind of log, add a file there. The folder is found in this order: the
 option `--templates`, the environment variable `SIGMADFT_GRAPH_RULES`,
 `rules-graph/` in the current folder, then `rules-graph/` at the repository root.
 
+`rules-graph/_schema.yaml` (not a graph rule: files starting with `_` are
+skipped) registers every node label and relationship type of the graph. Under
+`nodes`, each label has its key (entities), colour (hex, e.g. `color: '#2a78d6'`,
+optional `color_dark`), whether it is an actor, and `rules`: the graph rule files
+that may create it. Under `relations`, each type has a role (`actor`, `target`,
+`structural`, or none) and its `rules`. A graph rule that uses a label or
+relationship it is not registered for is refused when it is loaded. The graph
+writer, the analyses and the web app read this file, so a new kind of log is a
+new graph rule plus its entries in the schema, without code changes.
+
 *New case…* in the web app does steps 1–2 for you (it also creates the database).
 Each analysis is one folder in `src/sigmadft/analyses/` with a `plugin.py`; to
 add one, copy `src/sigmadft/analyses/_template/`. Results are written to

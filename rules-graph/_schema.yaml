@@ -1,0 +1,51 @@
+# Graph schema of SigmaDFT: the labels and relationships the graph templates in
+# this folder may use, and what they mean for the analyses and the web app.
+# Files starting with "_" are not templates. Without this file SigmaDFT uses a
+# built-in copy of it (src/sigmadft/graph/schema.py, DEFAULT).
+#
+# Core parts of SigmaDFT are not listed here: the labels Event, HighLevelEvent,
+# Detected and Case, and the relationships NEXT, CONTAINS and FOLLOWED_BY.
+#
+# rules = the graph rule files of this folder that may create the node or the
+# relationship (a register): a graph rule that uses one it is not listed for is
+# refused when it is loaded. Without rules, no graph rule creates it (labels and
+# relationships of databases imported by older versions, still drawn and named).
+version: 1
+
+# Node labels. Without key: an event label (every event also gets :Event).
+# With key: an entity node, one node per value of that property, which is also
+# its name in the web app. actor = short name of an entity that can perform
+# events (high-level event properties actor_<actor>s, e.g. actor_ips).
+# color = hex colour in the web app ('#rrggbb', in quotes); color_dark = in the
+# dark theme (default: color); without color the label is drawn grey.
+# HighLevelEvent is purple ('#6250d6', dark '#9085e9').
+# Listed in main-label priority: when a node has several labels, the first
+# listed one is its main label (colour, name, filters); events come first.
+nodes:
+  HTTPRequest: {color: '#2a78d6', color_dark: '#3987e5', rules: [web.yaml]}
+  AuthEvent:   {color: '#eb6834', color_dark: '#d95926', rules: [auth.yaml]}
+  SystemEvent: {color: '#1baf7a', color_dark: '#199e70', rules: [auth.yaml, syslog.yaml]}
+  IPAddress:   {key: ip,       color: '#eda100', color_dark: '#c98500', actor: ip,   rules: [web.yaml, auth.yaml]}
+  User:        {key: username, color: '#e87ba4', color_dark: '#d55181', actor: user, rules: [web.yaml, auth.yaml]}
+  Page:        {key: path,     color: '#008300', color_dark: '#0ca30c', rules: [web.yaml]}
+  UserAgent:   {key: value,    color: '#e34948', color_dark: '#e66767'}
+  Service:     {key: name}
+  LogFile:     {key: path}
+
+# Relationship types. role:
+#   actor       who did the event: (from)-[type]->(event); from = an actor node.
+#               Actor profile, community hubs, high-level event actors, web app.
+#   target      who the event reached: (event)-[type]->(entity); the targets of
+#               the actor profile.
+#   structural  orders or groups events rather than says who did what; left out
+#               by "Actor network only" (centrality, community, event path).
+#   (none)      an ordinary relationship.
+# NEXT, FOLLOWED_BY and CONTAINS are written by SigmaDFT itself (structural).
+relations:
+  REQUEST:    {role: actor, from: IPAddress, rules: [web.yaml]}
+  CONNECT:    {role: actor, from: IPAddress, rules: [auth.yaml]}
+  PERFORMED:  {role: actor, from: User,      rules: [auth.yaml]}
+  RUN_AS:     {role: target, rules: [auth.yaml]}
+  RELATED_TO: {role: target, rules: [web.yaml]}
+  TO_PAGE:    {rules: [web.yaml]}
+  FROM_FILE:  {role: structural}

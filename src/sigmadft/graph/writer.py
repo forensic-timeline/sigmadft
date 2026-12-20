@@ -15,10 +15,10 @@ from typing import Any, Dict, Iterable, List, Optional
 from neo4j import GraphDatabase
 
 from sigmadft.analyses.detection.levels import UNRECOGNIZED   # type of a line no rule matched
-from sigmadft.graph.config import BATCH_SIZE, ENTITY_KEYS, check_database_name
+from sigmadft.graph import schema as graph_schema
+from sigmadft.graph.config import BATCH_SIZE, check_database_name
 from sigmadft.graph.extractor import GraphRecord
 
-NODE_KEYS = {"Event": "event_id", "HighLevelEvent": "hle_id", **ENTITY_KEYS}
 
 
 # (HLE, event) pairs per transaction when writing CONTAINS
@@ -156,7 +156,7 @@ class GraphWriter:
                   f"IN TRANSACTIONS OF {CONTAINS_BATCH_SIZE} ROWS")
 
     def ensure_constraints(self) -> None:
-        for label, key in NODE_KEYS.items():
+        for label, key in graph_schema.current().node_keys.items():
             name = f"timeline2graphdft_{label.lower()}_{key}"
             self._run(f"CREATE CONSTRAINT {name} IF NOT EXISTS "
                       f"FOR (n:{label}) REQUIRE n.{key} IS UNIQUE")
@@ -171,6 +171,7 @@ class GraphWriter:
         checking for an existing one (costly on dense nodes, e.g. one LogFile with
         440k FROM_FILE relationships)."""
         stats: Dict[str, int] = defaultdict(int)
+        node_keys = graph_schema.current().node_keys
 
         # Event nodes, grouped by label combination. Each row is sent as a LIST of
         # values in a fixed property order, not as a map: Neo4j handles map
@@ -196,10 +197,10 @@ class GraphWriter:
         for rec in records:
             for start, _, end in rec.relations:
                 for label, value in (start, end):
-                    if label in ENTITY_KEYS:
+                    if label != "Event":          # an entity end
                         entities[label].add(value)
         for label, values in entities.items():
-            key = ENTITY_KEYS[label]
+            key = node_keys[label]
             # values are unique (a set) and the database is empty: CREATE
             self._rows(f"UNWIND $rows AS v CREATE (:{label} {{{key}: v}})", sorted(values, key=str))
             stats[label] = len(values)
@@ -212,8 +213,8 @@ class GraphWriter:
                 by_rel[(sl, rel_type, el)][(sv, ev)] = None
         for (sl, rel_type, el), pairs in by_rel.items():
             self._rows(
-                f"UNWIND $rows AS r MATCH (a:{sl} {{{NODE_KEYS[sl]}: r.s}}) "
-                f"MATCH (b:{el} {{{NODE_KEYS[el]}: r.e}}) CREATE (a)-[:{rel_type}]->(b)",
+                f"UNWIND $rows AS r MATCH (a:{sl} {{{node_keys[sl]}: r.s}}) "
+                f"MATCH (b:{el} {{{node_keys[el]}: r.e}}) CREATE (a)-[:{rel_type}]->(b)",
                 [{"s": sv, "e": ev} for sv, ev in pairs])
             stats[f"[:{rel_type}]"] += len(pairs)
 
@@ -315,20 +316,33 @@ class GraphWriter:
         """Store the actors of each HLE as properties (no HLE -> entity relation).
 
         One HLE node may have several actors. Actor = entity that performs a
-        member event: IPAddress via REQUEST / CONNECT, User via PERFORMED
-        (targets such as RUN_AS or RELATED_TO users are not actors).
-        Properties: actor_ips, actor_users (sorted lists), actor_count, and
+        member event, as the graph schema says (actor_relations: IPAddress via
+        REQUEST / CONNECT, User via PERFORMED; targets such as RUN_AS or
+        RELATED_TO users are not actors).
+        Properties: actor_<kind>s per actor kind of the schema (actor_ips,
+        actor_users; sorted lists), actor_count, and
         actor_details (JSON string: per actor event_count, first_seen, last_seen;
         the events themselves are reached through CONTAINS).
         Returns the number of HLEs with more than one actor.
         """
+        schema = graph_schema.current()
+        kinds = schema.actor_kinds                      # label -> kind (ip, user)
+        keys = schema.entity_keys
         actors: Dict[int, Dict[tuple, Dict]] = defaultdict(dict)
+        query = ""
+        if kinds:
+            rel_types = sorted({t for types in schema.actor_relations.values() for t in types})
+            where = " OR ".join(
+                f"(a:{label} AND type(r) IN {list(schema.actor_relations[label])!r})"
+                for label in kinds)
+            kind_of = " ".join(f"WHEN a:{label} THEN '{kind}'" for label, kind in kinds.items())
+            value_of = " ".join(f"WHEN a:{label} THEN a.{keys[label]}" for label in kinds)
+            query = (f"MATCH (h:HighLevelEvent)-[:CONTAINS]->(e:Event)<-[r:{'|'.join(rel_types)}]-(a) "
+                     f"WHERE {where} "
+                     f"RETURN h.hle_id AS hle, CASE {kind_of} END AS kind, "
+                     f"       CASE {value_of} END AS value, e.event_id AS id, e.datetime AS dt")
         with self.driver.session(database=self.database) as session:
-            result = session.run(
-                "MATCH (h:HighLevelEvent)-[:CONTAINS]->(e:Event)<-[:REQUEST|CONNECT|PERFORMED]-(a) "
-                "WHERE a:IPAddress OR a:User "
-                "RETURN h.hle_id AS hle, CASE WHEN a:IPAddress THEN 'ip' ELSE 'user' END AS kind, "
-                "       coalesce(a.ip, a.username) AS value, e.event_id AS id, e.datetime AS dt")
+            result = session.run(query) if query else []
             for r in result:
                 entry = actors[r["hle"]].setdefault(
                     (r["kind"], r["value"]),
@@ -349,15 +363,14 @@ class GraphWriter:
                     "first_seen": datetimes[0] if datetimes else None,
                     "last_seen": datetimes[-1] if datetimes else None,
                 })
-            rows.append({
-                "hle": hle_id,
-                "ips": [d["value"] for d in details if d["kind"] == "ip"],
-                "users": [d["value"] for d in details if d["kind"] == "user"],
-                "details": json.dumps(details, ensure_ascii=False),
-            })
+            row = {"hle": hle_id, "details": json.dumps(details, ensure_ascii=False),
+                   "count": len(details)}
+            for n, kind in enumerate(kinds.values()):
+                row[f"a{n}"] = [d["value"] for d in details if d["kind"] == kind]
+            rows.append(row)
+        props = "".join(f"h.actor_{kind}s = r.a{n}, " for n, kind in enumerate(kinds.values()))
         self._rows(
             "UNWIND $rows AS r MATCH (h:HighLevelEvent {hle_id: r.hle}) "
-            "SET h.actor_ips = r.ips, h.actor_users = r.users, "
-            "    h.actor_count = size(r.ips) + size(r.users), h.actor_details = r.details",
+            f"SET {props}h.actor_count = r.count, h.actor_details = r.details",
             rows)
-        return sum(1 for r in rows if len(r["ips"]) + len(r["users"]) > 1)
+        return sum(1 for r in rows if r["count"] > 1)

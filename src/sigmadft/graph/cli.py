@@ -82,6 +82,7 @@ def main(argv=None) -> int:
     templates = Path(args.templates) if args.templates else config.templates_dir()
     if not templates.is_dir():
         parser.error(f"Graph rules folder not found: {templates}")
+    config.set_templates_dir(templates)        # the writer reads the same schema
     extractor = Extractor(templates, decode=not args.no_decode)
     print(f"Templates: {', '.join(t.source for t in extractor.templates)}")
     records = read_records(args.input, extractor)
