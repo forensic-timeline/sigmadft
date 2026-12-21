@@ -77,4 +77,4 @@ def reconstruction_props(hle_count: int, grouped_json: Optional[str],
 def rule_source_from_name(path: str) -> Optional[str]:
     """'all_decoded_sample.json' -> 'all' (naming rule of the results folder)."""
     prefix = Path(path).name.split("_", 1)[0]
-    return prefix if prefix in ("atlas", "sigma", "all") else None
+    return prefix if prefix in ("atlas", "sigma", "sec", "all") else None

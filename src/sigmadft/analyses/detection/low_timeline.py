@@ -146,6 +146,10 @@ class LowLevelTimeline:
             if should_include:
                 matching_events.append(event)
 
+        # Correlation over the matched lines (SEC PairWithWindow rules)
+        if rule.detection.correlate is not None:
+            matching_events = rule.detection.correlate(matching_events)
+
         return matching_events
 
     def _gated_events(self, start_id: int, end_id: int, event_filter) -> List[LowLevelEvent]:

@@ -3,7 +3,7 @@
 import os
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from sigmadft.analyses.detection.rule import Rule
 
@@ -61,3 +61,8 @@ class RuleAdapter(ABC):
     @abstractmethod
     def load(self, file_path: str) -> Rule:
         """Read one rule file and convert it into a SigmaDFT Rule."""
+
+    def load_many(self, file_path: str) -> Tuple[List[Rule], List[str]]:
+        """Every rule of a file, and warnings about parts that were skipped.
+        One rule per file by default; sources with several (SEC) override it."""
+        return [self.load(file_path)], []

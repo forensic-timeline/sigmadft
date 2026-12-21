@@ -41,6 +41,9 @@ class DetectionDefinition:
     # literal of every clause for the matcher to be able to return True, other lines
     # are skipped. None = no prefilter.
     prefilter: Optional[tuple] = field(default=None, repr=False, compare=False)
+    # Optional correlation (set by SecAdapter for PairWithWindow rules): receives the
+    # events the matcher accepted and returns those to keep (events of a sequence).
+    correlate: Optional[Callable[[List[Any]], List[Any]]] = field(default=None, repr=False, compare=False)
 
     # Keyword groups (keywords_group_1, ...) combined by `condition`; empty for
     # rules with a single `keywords` entry
@@ -283,9 +286,10 @@ class Rule:
     references: List[str] = field(default_factory=list)
     tags: List[str] = field(default_factory=list)
     is_sigma_rule: bool = field(default=False)
-    # Rule source / adapter name ("atlas", "sigma")
+    # Rule source / adapter name ("atlas", "sigma", "sec")
     source: str = field(default="atlas")
-    # Rule file path relative to the rules folder (rules_root(); forward slashes), set by load_rules
+    # Rule file path relative to the rules folder (rules_root(); forward slashes), set by
+    # load_rules; an adapter with several rules per file presets a suffix (e.g. "#L12")
     rule_file: str = field(default="")
     # Optional per-event key selector (Sigma adapter): event -> List[KeyDefinition]
     key_selector: Optional[Callable[[Any], List[KeyDefinition]]] = field(default=None, repr=False)

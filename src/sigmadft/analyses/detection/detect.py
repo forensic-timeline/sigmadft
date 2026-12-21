@@ -38,7 +38,7 @@ def build_low_timeline(input_path: str, decode: bool = False) -> LowLevelTimelin
 
 
 def load_rules(rule_source: str, log: Log = _quiet) -> List[Rule]:
-    """Every rule of the source ('atlas', 'sigma' or 'all'), loaded by its adapter."""
+    """Every rule of the source ('atlas', 'sigma', 'sec' or 'all'), loaded by its adapter."""
     if rule_source not in RULE_SOURCES:
         raise ValueError(f"Unknown rule source '{rule_source}' (use {', '.join(RULE_SOURCES)}).")
     sources = list(ADAPTERS) if rule_source == "all" else [rule_source]
@@ -46,7 +46,7 @@ def load_rules(rule_source: str, log: Log = _quiet) -> List[Rule]:
     for source in sources:
         adapter = get_adapter(source)
         files.extend((adapter, path) for path in adapter.discover())
-    log(f"Running analysis with rule source '{rule_source}' ({len(files)} rules)")
+    log(f"Running analysis with rule source '{rule_source}' ({len(files)} rule files)")
     log("Loading YAML rules ...")
 
     root = rules_root()
@@ -57,10 +57,17 @@ def load_rules(rule_source: str, log: Log = _quiet) -> List[Rule]:
             log(f"Warning: Rule file not found: {path}")
             continue
         try:
-            rule = adapter.load(path)
-            rule.rule_file = display_path.replace(os.sep, "/")
-            rules.append(rule)
-            log(f"  ✓ Loaded rule [{adapter.name}]: {display_path}")
+            loaded, warnings = adapter.load_many(path)
+            for rule in loaded:
+                # Several rules per file (SEC): the adapter preset a suffix such as "#L12"
+                rule.rule_file = display_path.replace(os.sep, "/") + (rule.rule_file or "")
+                rules.append(rule)
+            if len(loaded) == 1 and loaded[0].rule_file == display_path.replace(os.sep, "/"):
+                log(f"  ✓ Loaded rule [{adapter.name}]: {display_path}")
+            else:
+                log(f"  ✓ Loaded {len(loaded)} rules [{adapter.name}]: {display_path}")
+            for warning in warnings:
+                log(f"  ! {display_path} {warning}")
         except Exception as e:
             log(f"  ✗ Error loading rule [{adapter.name}] {display_path}: {str(e)}")
     return rules

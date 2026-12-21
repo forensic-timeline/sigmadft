@@ -31,7 +31,8 @@ class AnomalyDetection(Analysis):
     steps = ["Read log", "Load rules", "Match rules", "Write results"]
     params = [
         Param("rules", "choice", default="all", label="Rules",
-              choices=[("all", "All rules"), ("atlas", "Atlas rules"), ("sigma", "Sigma rules")],
+              choices=[("all", "All rules"), ("atlas", "Atlas rules"), ("sigma", "Sigma rules"),
+                       ("sec", "SEC rules")],
               help="Which set of rules to match the log lines against."),
     ]
 

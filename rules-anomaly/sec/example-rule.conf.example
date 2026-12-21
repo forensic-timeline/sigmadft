@@ -1,0 +1,28 @@
+# Example SEC rules (Simple Event Correlator format, https://simple-evcorr.github.io/)
+# Source repository: https://github.com/forensic-timeline/reconsec
+# Original file:     web-attack-rules.conf (rules "SSHD: Failed password or Invalid user
+#                    detection" and "WPScan detection", copied unchanged)
+# This file is not loaded (extension .example). SigmaDFT loads every *.conf under
+# rules-anomaly/sec/: save rules like these in a .conf file there to use them.
+# One .conf file can hold many rules; each rule starts at its type= line.
+# Each line is matched as "<datetime> <parser> <display_name> <message>", as made
+# by reconsec log-decoder.py (with -d, the message ends with [DECODED: ...]).
+
+###############################################################################
+# SSHD: Failed password or Invalid user detection
+###############################################################################
+type=SingleWithSuppress
+ptype=RegExp
+desc=SSHD failed login attempts (Failed password / Invalid user)
+pattern=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+\d{2}:\d{2})\s+\S+\s+(?:OS|GZIP):.*evidences[\\/](\S+)\s+\[sshd\]\s+\[\d+\]:\s+(Failed password|Invalid user|authentication failure).*from\s+(\d+\.\d+\.\d+\.\d+)
+action=write dataset/fer-web-result.log $1 [RECON: ssh_suspicious_attempt] (source: $2) $3 from $4
+window=10
+###############################################################################
+# WPScan detection
+###############################################################################
+type=SingleWithSuppress
+ptype=RegExp
+desc=Detect WPScan
+pattern=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+\d{2}:\d{2})\s+\S+\s+(?:OS|GZIP):.*evidences[\\/](\S+)\s+http_request:.*from:\s+(\S+).*user_agent:\s+([^\r\n]*wpscan[^\r\n]*)
+action=write dataset/fer-web-result.log $1 [RECON: scanner_detected] (source: $2) Suspicious scan activity detected from $3, UA: "$4"
+window=30

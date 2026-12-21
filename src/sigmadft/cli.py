@@ -47,7 +47,7 @@ def main():
         required=False,
         default="atlas",
         choices=pipeline.RULE_SOURCES,
-        help="Rule source to use: atlas (default), sigma, or all.",
+        help="Rule source to use: atlas (default), sigma, sec (SEC .conf rules), or all.",
     )
     parser.add_argument(
         "-d",

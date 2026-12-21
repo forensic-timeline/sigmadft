@@ -78,8 +78,8 @@ def CreateHighTimeline(low_level_timeline: LowLevelTimeline, rule: Rule, start_i
 
         if (rule.is_sigma_rule): 
             high_event.description = rule.description
-            # Rules from the Sigma adapter have no high_level_event: use title as type
-            if rule.source == "sigma":
+            # Rules from the Sigma and SEC adapters have no high_level_event: use title as type
+            if rule.source in ("sigma", "sec"):
                 high_event.type = rule.title
             # Generic keys chosen per event (web / auth-syslog), see adapters/sigma.py
             if rule.key_selector is not None:

@@ -53,6 +53,9 @@ rules-anomaly/atlas/*
 !rules-anomaly/atlas/example-rule.yaml.example
 rules-anomaly/sigma/*
 !rules-anomaly/sigma/example-rule.yaml.example
+!rules-anomaly/sec/
+rules-anomaly/sec/*
+!rules-anomaly/sec/example-rule.conf.example
 
 # ===== File lokal =====
 /db.json

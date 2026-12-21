@@ -7,10 +7,12 @@ from typing import Dict, Type
 from sigmadft.analyses.detection.adapters.base import RuleAdapter
 from sigmadft.analyses.detection.adapters.atlas import AtlasAdapter
 from sigmadft.analyses.detection.adapters.sigma import SigmaAdapter
+from sigmadft.analyses.detection.adapters.sec import SecAdapter
 
 ADAPTERS: Dict[str, Type[RuleAdapter]] = {
     AtlasAdapter.name: AtlasAdapter,
     SigmaAdapter.name: SigmaAdapter,
+    SecAdapter.name: SecAdapter,
 }
 
 
