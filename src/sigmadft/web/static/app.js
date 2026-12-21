@@ -753,10 +753,11 @@ function setLinkCap(value) {
   return true;
 }
 
-// The pencil in the status bar: open the sidebar at Filter view > Relationships
+// The pencil in the status bar: open the Graph panel at "Most relationships per node"
 function editLinkCap() {
-  if (document.body.classList.contains("no-sidebar")) $("btn-sidebar").click();
-  if ($("btn-view").getAttribute("aria-expanded") !== "true") $("btn-view").click();
+  if ($("graph-float").hidden) $("btn-overlays").click();
+  if ($("graph-panel-body").hidden) $("btn-graph-panel").click();
+  if ($("display-body").hidden) $("btn-display").click();
   const input = $("opt-link-cap");
   input.scrollIntoView({ block: "center", behavior: "smooth" });
   input.focus();
@@ -776,26 +777,14 @@ function renderCounts() {
       `aria-label="Change the limit of relationships per node">${PENCIL_ICON}</button>)` : "");
 }
 
-function renderLegend() { renderNodes(); renderColorLegend(); }
+function renderLegend() { renderColorLegend(); }
 
-// Node labels with a check box each (label filter) and shown / total counts
-function renderNodes() {
-  const s = state.s;
-  if (!s) return;
-  const shown = new Uint32Array(s.meta.labels.length), vis = state.visible;
-  if (vis) for (let i = 0; i < s.n; i++) shown[s.nodeLabel[i]] += vis[i];
-  const entries = s.meta.labels.map((l, k) => [l, k, s.meta.label_counts[l] || 0]).sort((x, y) => y[2] - x[2]);
-  $("nodes").innerHTML = entries.map(([l, k, c]) => {
-    const off = state.labelHidden[k];
-    return `<li class="${off ? "off" : ""}"><label><input type="checkbox" data-label="${k}" ${off ? "" : "checked"}>` +
-      `<span class="sw" style="background:${labelColor(l)}"></span><span>${esc(l)}</span>` +
-      `<span class="n">${vis && !off && shown[k] !== c ? `${fmt(shown[k])}/` : ""}${fmt(c)}</span></label></li>`;
-  }).join("");
-}
-
-// Floating legend of the node colors at the top right of the graph, for both
-// color modes (counts of the shown nodes): Label = one row per label with shown
-// nodes, Anomaly = Anomaly / Not anomaly. The header folds it (kept per browser).
+// Floating legend of the node colors at the top right of the graph (counts of the
+// shown nodes). Label colors = one row per node label with a check box: it is also
+// the node label filter (shown/total when filtered). Anomaly = Anomaly / Not anomaly,
+// Community = C1..C8; there a last row says to switch to Label colors to filter.
+// Rows marked data-pic go into the exported pictures (data-count = shown nodes).
+// The header folds it (kept per browser). Also draws the Relationships section.
 function renderColorLegend() {
   const s = state.s, el = $("color-legend");
   $("graph-panel").hidden = !s;
@@ -805,7 +794,7 @@ function renderColorLegend() {
   $("graph-panel-sub").textContent = gOpen ? "" : `color by ${state.colorMode} · ${LAYOUT_NAMES[lay.algo].toLowerCase()}`;
   if (!s) { el.hidden = true; return; }
   const vis = state.visible, open = localStorage.getItem("webdft.legendOpen") !== "0";
-  let rows, n = 0;
+  let rows = [], labelRows = null, n = 0;
   if (state.colorMode === "community" && commResult()) {
     ({ rows, n } = communityLegend());
   } else if (state.colorMode === "anomaly") {
@@ -819,17 +808,42 @@ function renderColorLegend() {
   } else {
     const shown = new Uint32Array(s.meta.labels.length);
     for (let i = 0; i < s.n; i++) if (!vis || vis[i]) shown[s.nodeLabel[i]]++;
-    rows = s.meta.labels.map((l, k) => [l, labelColor(l), shown[k]]).filter((r) => r[2] > 0).sort((x, y) => y[2] - x[2]);
-    n = rows.reduce((t, r) => t + r[2], 0);
+    labelRows = s.meta.labels.map((l, k) => [l, k, s.meta.label_counts[l] || 0, shown[k]]).sort((x, y) => y[2] - x[2]);
+    n = labelRows.reduce((t, r) => t + (state.labelHidden[r[1]] ? 0 : r[3]), 0);
   }
   $("color-legend-total").textContent = `${fmt(n)} nodes`;
   $("btn-legend").title = `${state.colorMode === "anomaly" ? "Anomaly" : state.colorMode === "community" ? "Community" : "Label"} colors: show or hide the legend`;
-  $("color-legend-list").innerHTML = rows.map(([name, color, c, node, tip]) =>
-    `<li${node >= 0 ? ` data-node="${node}" title="${esc(tip || `Select the hub: ${name}`)}"` : ""}><span class="sw" style="background:${color}"></span><span${node >= 0 ? "" : ` title="${esc(name)}"`}>${esc(name)}</span>` +
-    `<span class="n">${fmt(c)}</span></li>`).join("");
+  if (labelRows) {
+    $("color-legend-list").innerHTML = labelRows.map(([l, k, c, sh]) => {
+      const off = state.labelHidden[k], pic = !off && sh > 0;
+      return `<li class="${off ? "off" : ""}"${pic ? ` data-pic data-count="${sh}"` : ""}><label title="Show or hide ${esc(l)} nodes">` +
+        `<input type="checkbox" data-label="${k}" ${off ? "" : "checked"}>` +
+        `<span class="sw" style="background:${labelColor(l)}"></span><span class="nm">${esc(l)}</span>` +
+        `<span class="n">${!off && vis && sh !== c ? `${fmt(sh)}/` : ""}${fmt(c)}</span></label></li>`;
+    }).join("");
+  } else {
+    $("color-legend-list").innerHTML = rows.map(([name, color, c, node, tip]) =>
+      `<li data-pic data-count="${c}"${node >= 0 ? ` data-node="${node}" title="${esc(tip || `Select the hub: ${name}`)}"` : ""}><span class="sw" style="background:${color}"></span><span class="nm"${node >= 0 ? "" : ` title="${esc(name)}"`}>${esc(name)}</span>` +
+      `<span class="n">${fmt(c)}</span></li>`).join("") +
+      `<li class="legend-note">Switch to Label colors to show or hide node labels.</li>`;
+  }
   $("color-legend-list").hidden = !open;
   $("btn-legend").setAttribute("aria-expanded", String(open));
   el.hidden = false;
+  renderRelPanel();
+}
+
+// Relationships section under the legend: one check box per relationship type
+// (closed by default; kept per browser)
+function renderRelPanel() {
+  const s = state.s, el = $("rel-panel");
+  el.hidden = !s;
+  if (!s) return;
+  const open = localStorage.getItem("webdft.relPanelOpen") === "1";
+  $("rel-panel-body").hidden = !open;
+  $("btn-rel-panel").setAttribute("aria-expanded", String(open));
+  const all = s.meta.rel_types.length, on = s.meta.rel_types.filter((t) => state.shownTypes.has(t)).length;
+  $("rel-panel-total").textContent = on === all ? `${fmt(all)} types` : `${fmt(on)}/${fmt(all)} types`;
 }
 
 function renderTypes() {
@@ -839,6 +853,7 @@ function renderTypes() {
     return `<li class="${on ? "" : "off"}"><label><input type="checkbox" value="${esc(t)}" ${on ? "checked" : ""}>` +
       `<span>${esc(t)}</span><span class="n">${fmt(s.meta.rel_counts[t] || 0)}</span></label></li>`;
   }).join("");
+  renderRelPanel();
 }
 
 // ---------------------------------------------------------------- filters
@@ -1282,7 +1297,7 @@ function bindRotation() {
 }
 
 // ---------------------------------------------------------------- analysis
-// Floating "Analysis" button: case facts + steps. Anomaly detection and
+// "Analysis" section at the top of the sidebar (open by default): case facts + steps. Anomaly detection and
 // event reconstruction run on the server as jobs (cases.py). When it ends the case is opened again (new structure: :Detected,
 // anomaly flags) and colored by anomaly.
 
@@ -1385,7 +1400,7 @@ function shownDensity() {
 }
 
 function renderAnalysis(error = "") {
-  $("analysis-float").hidden = !state.db;
+  $("analysis-section").hidden = !state.db;
   if (!state.db) return;
   const info = analysis.info, stage = info ? info.stage : null;
   $("analysis-stage").textContent = !info ? "" : stage === "imported" ? "graph only" : stage || "";
@@ -1939,7 +1954,6 @@ function bindAnalysis() {
   $("btn-profile").addEventListener("click", showActorProfiles);
   $("btn-hle-show").addEventListener("click", () => {
     if (state.view === "hles") { setView(null); renderAnalysis(); return; }   // pressed = back to the full graph
-    toggleAnalysis(false);
     showHleChain();
   });
   $("btn-anomaly-color").addEventListener("click", () => {
@@ -1955,12 +1969,6 @@ function bindAnalysis() {
   });
   $("lv-all").addEventListener("click", () => { analysis.checked = new Set(HLE_LEVELS.map(([k]) => k)); renderAnalysis(); });
   $("lv-anomalies").addEventListener("click", () => { analysis.checked = new Set(ANOMALY_LEVELS); renderAnalysis(); });
-  document.addEventListener("pointerdown", (e) => {
-    if (analysisOpen() && !$("analysis-float").contains(e.target) && !e.target.closest("dialog, #help-tip")) toggleAnalysis(false);
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && analysisOpen() && !document.querySelector("dialog[open]")) toggleAnalysis(false);
-  });
 }
 
 // ---------------------------------------------------------------- timeline
@@ -2419,7 +2427,6 @@ async function showActorProfiles() {
   if (!state.s) return;
   actors.db = state.db;
   actors.rows = null;
-  toggleAnalysis(false);
   showTimelineTab("actors");
   renderProfileStep();
   if (!actorTable()) {
@@ -2807,7 +2814,6 @@ async function applyPathResult(doc, show) {
   Object.assign(p, { nodeMask, edgeMask });
   p.result = { length: d.length, count: d.count, listed: d.listed, nodes: d.node_count, how: d.how, from: d.name_from, to: d.name_to };
   if (!show) return true;
-  toggleAnalysis(false);
   if (state.view === "path") state.view = null;      // a new result in the same view
   await setView("path");
   renderPathStep();
@@ -3153,7 +3159,6 @@ function renderCentBlock(i) {
 async function showCentralityRanking() {
   if (!state.s) return;
   cent.tabDb = state.db;
-  toggleAnalysis(false);
   showTimelineTab("cent");
   renderCentStep();
   if (cent.loadedDb !== state.db) {
@@ -3335,8 +3340,17 @@ function eventsInRange(range) {
   return { count: k, first, last };
 }
 
+// Floating "Time range" button at the top left of the graph; its panel stays open
+// until the button is clicked again (kept per browser, closed by default)
+function setTimePanel(open) {
+  $("time-panel").hidden = !open;
+  $("btn-time").setAttribute("aria-expanded", String(open));
+  if (open) drawHistogram();   // the canvas had no size while closed
+}
+
 function renderTimeSection(message) {
   const t = state.times;
+  $("time-float").hidden = !state.s;
   $("time-total").textContent = "";
   $("btn-time").classList.remove("active");
   if (message || !t) {
@@ -3467,6 +3481,12 @@ function bindTime() {
     }
     drag = null;
     setRange([lo + a * step, lo + (b + 1) * step]);
+  });
+  setTimePanel(localStorage.getItem("webdft.timeOpen") === "1");
+  $("btn-time").addEventListener("click", () => {
+    const open = $("time-panel").hidden;
+    localStorage.setItem("webdft.timeOpen", open ? "1" : "0");
+    setTimePanel(open);
   });
   $("btn-time-apply").addEventListener("click", applyTimeInputs);
   for (const id of ["time-from", "time-to"]) {
@@ -3991,8 +4011,8 @@ async function exportPng() {
     halo(d.textContent, (r.left - box.left) * k, (r.top - box.top + r.height / 2) * k);
   }
   if (xg.legend) {
-    const rows = [...document.querySelectorAll("#color-legend-list li")].map((li) => [
-      li.querySelector(".sw").style.background, li.children[1].textContent, li.querySelector(".n").textContent]);
+    const rows = [...document.querySelectorAll("#color-legend-list li[data-pic]")].map((li) => [
+      li.querySelector(".sw").style.background, li.querySelector(".nm").textContent, fmt(Number(li.dataset.count))]);
     const cr = state.colorMode === "community" && commResult();
     const title = cr ? `Communities (${algoName(cr.algo)})` : state.colorMode === "anomaly" ? "Anomaly" : "Labels";
     const lh = 18 * k, pad = 10 * k, fit = Math.max(2, Math.floor((out.height - 4 * pad) / lh) - 1);
@@ -4115,7 +4135,7 @@ function vectorLegend(nodes, panel) {
   let title, items;
   if (cr) {
     title = `Communities (${algoName(cr.algo)})`;
-    const dom = [...document.querySelectorAll("#color-legend-list li")].map((li) => [li.querySelector(".sw").style.background, li.children[1].textContent]);
+    const dom = [...document.querySelectorAll("#color-legend-list li[data-pic]")].map((li) => [li.querySelector(".sw").style.background, li.querySelector(".nm").textContent]);
     const per = new Map();
     for (const i of nodes) { const c = cr.memb[i]; const k = c < 0 ? "out" : c < COMM_COLORS ? c : "other"; per.set(k, (per.get(k) || 0) + 1); }
     items = dom.map(([color, text]) => {
@@ -4427,6 +4447,21 @@ function bind() {
     localStorage.setItem("webdft.legendOpen", $("color-legend-list").hidden ? "1" : "0");
     renderColorLegend();
   });
+  // Graph panel > Display: closed by default, kept per browser
+  const setDisplay = (open) => {
+    $("display-body").hidden = !open;
+    $("btn-display").setAttribute("aria-expanded", String(open));
+  };
+  setDisplay(localStorage.getItem("webdft.displayOpen") === "1");
+  $("btn-display").addEventListener("click", () => {
+    const open = $("display-body").hidden;
+    localStorage.setItem("webdft.displayOpen", open ? "1" : "0");
+    setDisplay(open);
+  });
+  $("btn-rel-panel").addEventListener("click", () => {
+    localStorage.setItem("webdft.relPanelOpen", $("rel-panel-body").hidden ? "1" : "0");
+    renderRelPanel();
+  });
   $("opt-links").addEventListener("change", (e) => { state.linkPref = e.target.checked; applyLinkStyle(); });
   $("opt-fps").addEventListener("change", syncFpsMonitor);
   document.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => setColorMode(b.dataset.color)));
@@ -4447,9 +4482,10 @@ function bind() {
     const box = e.target.closest("input");
     if (!box || !state.s) return;
     if (box.checked) state.shownTypes.add(box.value); else state.shownTypes.delete(box.value);
+    renderRelPanel();
     applyFilters();
   });
-  $("nodes").addEventListener("change", (e) => {
+  $("color-legend-list").addEventListener("change", (e) => {
     const box = e.target.closest("input[data-label]");
     if (!box || !state.s) return;
     state.labelHidden[Number(box.dataset.label)] = box.checked ? 0 : 1;
@@ -4457,7 +4493,7 @@ function bind() {
   });
   $("btn-filters-clear").addEventListener("click", () => clearFilter("all"));
   // Collapsible sidebar sections: each header opens/closes the panel it controls
-  document.querySelectorAll("#sidebar .section-toggle").forEach((btn) => {
+  document.querySelectorAll("#sidebar .section-toggle:not(#btn-analysis)").forEach((btn) => {
     btn.addEventListener("click", () => {
       const panel = $(btn.getAttribute("aria-controls"));
       const open = panel.hidden;

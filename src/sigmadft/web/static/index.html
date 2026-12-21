@@ -44,74 +44,10 @@
   </div>
 
   <aside id="sidebar">
-    <section id="time-section">
-      <h2><button id="btn-time" type="button" class="section-toggle" aria-expanded="true" aria-controls="time-panel"
-                  title="Show or hide the time range filter"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><polyline points="8,4.5 8,8 10.5,9.5"/></svg><span class="nowrap">Time range</span> <span class="muted utc">(UTC)</span><span id="time-total" class="total"></span></button></h2>
-      <div id="time-panel">
-      <p id="time-status" class="hint">No case loaded.</p>
-      <div id="time-body" hidden>
-        <canvas id="hist" width="232" height="72" aria-label="Events over time; drag to choose a range, click a bar to choose it"></canvas>
-        <div class="axis"><span id="hist-lo"></span><span id="hist-hi"></span></div>
-        <div class="row2">
-          <button id="btn-time-zoom" type="button" disabled title="Fit the chart to the chosen range">Zoom to range</button>
-          <button id="btn-time-full" type="button" disabled title="Show the whole time span in the chart">Full span</button>
-        </div>
-        <label class="field">From <input id="time-from" type="text" placeholder="yyyy/mm/dd hh:mm:ss" spellcheck="false" autocomplete="off"></label>
-        <label class="field">To <input id="time-to" type="text" placeholder="yyyy/mm/dd hh:mm:ss" spellcheck="false" autocomplete="off"></label>
-        <div class="row2">
-          <button id="btn-time-apply" type="button">Apply</button>
-          <button id="btn-time-clear" type="button">Clear</button>
-        </div>
-      </div>
-      </div>
-    </section>
-    <section id="view-section">
-      <h2><button id="btn-view" type="button" class="section-toggle" aria-expanded="false" aria-controls="view-panel"
-                  title="Show or hide the node, relationship and display options"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="2,3 14,3 9.5,8.5 9.5,13 6.5,11.5 6.5,8.5"/></svg>Filter view</button></h2>
-      <div id="view-panel" hidden>
-    <div class="subsection">
-      <h3>Nodes</h3>
-      <ul id="nodes" class="legend"><li class="muted">No case loaded.</li></ul>
-    </div>
-    <div class="subsection">
-      <h3>Relationships</h3>
-      <p class="hint">Unchecked types are hidden and left out of the layout.</p>
-      <ul id="types" class="legend"></ul>
-    </div>
-    <div class="subsection">
-      <h3>Display</h3>
-      <div class="opt-row"><span>Node labels</span>
-        <span class="seg" role="group" aria-label="Node labels">
-          <button type="button" data-labels="auto" aria-pressed="true" title="Labels of the most connected nodes that are big enough on screen; zoom in to see more">Auto</button>
-          <button type="button" data-labels="off" aria-pressed="false" title="No labels (hover a node to see its name)">Off</button>
-        </span></div>
-      <label class="check"><input id="opt-links" type="checkbox" checked> Draw relationships</label>
-      <div class="opt-row link-cap-row">
-        <span class="link-cap-name"><label for="opt-link-cap">Most relationships per node</label>
-          <button type="button" class="help-btn info-btn" data-help="linkCap" aria-label="What is Most relationships per node?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v4"/><circle cx="8" cy="4.9" r=".5" fill="currentColor" stroke="none"/></svg></button></span>
-        <span class="link-cap-input"><input id="opt-link-cap" type="number" step="1000" inputmode="numeric">
-          <button id="btn-link-cap-reset" type="button" class="mini" title="Back to 5,000">Reset</button></span>
-      </div>
-      <p id="link-cap-warn" class="hint warn" hidden>High values can make the graphics card reset on cases with very big hubs.</p>
-      <label class="check" title="Shown at the top right of the graph while the layout runs"><input id="opt-fps" type="checkbox" checked> FPS monitor while the layout runs</label>
-    </div>
-      </div>
-    </section>
-  </aside>
-
-  <main id="stage">
-    <div id="graph" aria-label="Graph of the whole case"></div>
-    <div id="labels" aria-hidden="true"></div>
-    <div id="select-box" aria-hidden="true" hidden></div>
-    <div id="tooltip" role="tooltip" hidden></div>
-    <div id="view-banner" role="status" hidden>
-      <span id="view-banner-text"></span>
-      <button id="btn-view-back" type="button">Back to full graph</button>
-    </div>
-    <div id="analysis-float" hidden>
-      <button id="btn-analysis" type="button" class="float-btn" aria-expanded="false" aria-controls="analysis-panel"
-              title="Analysis of this case: anomaly detection, event reconstruction"><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M9.9 9.9 13.5 13.5M6.75 4.5v2.6"/><circle cx="6.75" cy="9" r=".55" fill="currentColor" stroke="none"/></svg><span>Analysis</span><span id="analysis-stage" class="total"></span></button>
-      <section id="analysis-panel" aria-label="Analysis" hidden>
+    <section id="analysis-section" hidden>
+      <h2><button id="btn-analysis" type="button" class="section-toggle" aria-expanded="true" aria-controls="analysis-panel"
+                  title="Analysis of this case: anomaly detection, event reconstruction"><span class="caret" aria-hidden="true"></span><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M9.9 9.9 13.5 13.5M6.75 4.5v2.6"/><circle cx="6.75" cy="9" r=".55" fill="currentColor" stroke="none"/></svg><span>Analysis</span><span id="analysis-stage" class="total"></span></button></h2>
+      <div id="analysis-panel">
         <dl id="case-facts" class="case-facts"></dl>
         <section class="step" id="step-detect">
           <div class="step-head">
@@ -243,6 +179,38 @@
             </div>
           </div>
         </section>
+      </div>
+    </section>
+  </aside>
+
+  <main id="stage">
+    <div id="graph" aria-label="Graph of the whole case"></div>
+    <div id="labels" aria-hidden="true"></div>
+    <div id="select-box" aria-hidden="true" hidden></div>
+    <div id="tooltip" role="tooltip" hidden></div>
+    <div id="view-banner" role="status" hidden>
+      <span id="view-banner-text"></span>
+      <button id="btn-view-back" type="button">Back to full graph</button>
+    </div>
+    <div id="time-float" hidden>
+      <button id="btn-time" type="button" class="float-btn" aria-expanded="false" aria-controls="time-panel"
+              title="Show or hide the time range filter"><svg class="sec-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><polyline points="8,4.5 8,8 10.5,9.5"/></svg><span>Time range</span> <span class="muted utc">(UTC)</span><span id="time-total" class="total"></span></button>
+      <section id="time-panel" aria-label="Time range" hidden>
+      <p id="time-status" class="hint">No case loaded.</p>
+      <div id="time-body" hidden>
+        <canvas id="hist" width="232" height="72" aria-label="Events over time; drag to choose a range, click a bar to choose it"></canvas>
+        <div class="axis"><span id="hist-lo"></span><span id="hist-hi"></span></div>
+        <div class="row2">
+          <button id="btn-time-zoom" type="button" disabled title="Fit the chart to the chosen range">Zoom to range</button>
+          <button id="btn-time-full" type="button" disabled title="Show the whole time span in the chart">Full span</button>
+        </div>
+        <label class="field">From <input id="time-from" type="text" placeholder="yyyy/mm/dd hh:mm:ss" spellcheck="false" autocomplete="off"></label>
+        <label class="field">To <input id="time-to" type="text" placeholder="yyyy/mm/dd hh:mm:ss" spellcheck="false" autocomplete="off"></label>
+        <div class="row2">
+          <button id="btn-time-apply" type="button">Apply</button>
+          <button id="btn-time-clear" type="button">Clear</button>
+        </div>
+      </div>
       </section>
     </div>
     <div id="graph-float">
@@ -285,12 +253,40 @@
             <button type="button" data-layout-opt="order" data-value="time" aria-pressed="false" title="Clockwise from the top by time">Time</button>
           </span></div>
       </div>
+      <div class="graph-display">
+      <button id="btn-display" type="button" class="sub-toggle" aria-expanded="false" aria-controls="display-body"
+              title="Show or hide the display options"><span class="caret" aria-hidden="true"></span><span>Display</span></button>
+      <div id="display-body" hidden>
+      <div class="graph-row"><span id="node-labels-label">Node labels</span>
+        <span class="seg" role="group" aria-labelledby="node-labels-label">
+          <button type="button" data-labels="auto" aria-pressed="true" title="Labels of the most connected nodes that are big enough on screen; zoom in to see more">Auto</button>
+          <button type="button" data-labels="off" aria-pressed="false" title="No labels (hover a node to see its name)">Off</button>
+        </span></div>
+      <label class="check"><input id="opt-links" type="checkbox" checked> Draw relationships</label>
+      <div class="opt-row link-cap-row">
+        <span class="link-cap-name"><label for="opt-link-cap">Most relationships per node</label>
+          <button type="button" class="help-btn info-btn" data-help="linkCap" aria-label="What is Most relationships per node?" aria-describedby="help-tip"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v4"/><circle cx="8" cy="4.9" r=".5" fill="currentColor" stroke="none"/></svg></button></span>
+        <span class="link-cap-input"><input id="opt-link-cap" type="number" step="1000" inputmode="numeric">
+          <button id="btn-link-cap-reset" type="button" class="mini" title="Back to 5,000">Reset</button></span>
+      </div>
+      <p id="link-cap-warn" class="hint warn" hidden>High values can make the graphics card reset on cases with very big hubs.</p>
+      <label class="check" title="Shown at the top right of the graph while the layout runs"><input id="opt-fps" type="checkbox" checked> FPS monitor while the layout runs</label>
+      </div>
+      </div>
       </div>
     </section>
     <section id="color-legend" aria-label="Color legend" hidden>
       <button id="btn-legend" type="button" class="legend-toggle" aria-expanded="true" aria-controls="color-legend-list"
               title="Show or hide the color legend"><span class="caret" aria-hidden="true"></span><span id="color-legend-title">Legend</span><span id="color-legend-total" class="total"></span></button>
       <ul id="color-legend-list" class="legend"></ul>
+    </section>
+    <section id="rel-panel" aria-label="Relationships" hidden>
+      <button id="btn-rel-panel" type="button" class="legend-toggle" aria-expanded="false" aria-controls="rel-panel-body"
+              title="Show or hide the relationship types"><span class="caret" aria-hidden="true"></span><span>Relationships</span><span id="rel-panel-total" class="total"></span></button>
+      <div id="rel-panel-body" hidden>
+        <p class="hint">Unchecked types are hidden and left out of the layout.</p>
+        <ul id="types" class="legend"></ul>
+      </div>
     </section>
     </div>
     <div id="zoom-controls" role="group" aria-label="Zoom">
