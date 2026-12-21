@@ -58,6 +58,12 @@ from sigma.types import (
 )
 
 from sigmadft.analyses.detection.adapters.base import RuleAdapter
+from sigmadft.analyses.detection.generic_keys import (
+    AUTH_KEYS, WEB_KEYS, select_generic_keys,
+    WEB_PARSERS as _WEB_PARSERS, WEB_FILES as _WEB_FILES,
+    SYSLOG_PARSERS as _AUTH_PARSERS, SYSLOG_FILES as _AUTH_FILES,
+    parser_and_path as _parser_and_path,
+)
 from sigmadft.analyses.detection.rule import DetectionDefinition, KeyDefinition, Rule
 
 Matcher = Callable[[str], bool]
@@ -495,46 +501,8 @@ def required_literals(sigma_rule: SigmaRule) -> Optional[Clauses]:
 # Generic keys
 # ----------------------------------------------------------------------
 # Sigma rules have no high_level_event, so keys are chosen per EVENT (one
-# Sigma rule may match lines from different logs) from the Plaso parser,
-# falling back to the source file path (display_name). Sources are extractor
-# functions in utils/util.py, as for atlas rules.
-
-WEB_KEYS = [
-    KeyDefinition("Request_URI", "extract_http_request_uri"),
-    KeyDefinition("HTTP_Method", "extract_webshell_http_method"),
-    KeyDefinition("Source_IP", "extract_webshell_source_ip"),
-    KeyDefinition("Response_Code", "extract_webshell_response_code"),
-    KeyDefinition("User_Agent", "extract_webshell_user_agent"),
-]
-
-AUTH_KEYS = [
-    KeyDefinition("Target_User", "extract_generic_target_user"),
-    KeyDefinition("Source_IP", "extract_auth_source_ip"),
-    KeyDefinition("Service", "extract_auth_service"),
-]
-
-_WEB_PARSERS = ("text/apache_access",)
-_WEB_FILES = ("access.log", "access_log")
-_AUTH_PARSERS = ("text/syslog", "text/syslog_traditional", "systemd_journal")
-_AUTH_FILES = ("auth.log", "syslog")
-
-
-def _parser_and_path(low_level_event):
-    # plugin = "{source}-{source_long}-{parser}" (LowLevelTimeline)
-    parser = (getattr(low_level_event, "plugin", "") or "").rsplit("-", 1)[-1]
-    path = (getattr(low_level_event, "path", "") or "").lower()
-    return parser, path
-
-
-def select_generic_keys(low_level_event) -> List[KeyDefinition]:
-    """Pick the generic key profile for an event (web, auth/syslog, or none)."""
-    parser, path = _parser_and_path(low_level_event)
-    if parser in _WEB_PARSERS or any(f in path for f in _WEB_FILES):
-        return WEB_KEYS
-    if parser in _AUTH_PARSERS or any(f in path for f in _AUTH_FILES):
-        return AUTH_KEYS
-    return []
-
+# Sigma rule may match lines from different logs): web or auth/syslog profile,
+# defined in generic_keys.py (shared with atlas rules without keys).
 
 # ----------------------------------------------------------------------
 # Logsource gating: a rule whose logsource names a log type is matched only

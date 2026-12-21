@@ -596,6 +596,478 @@ class Utils:
         match = Utils._CRON_RAN_RE.search(low_level_event.evidence)
         return match.group(3) if match else ""
 
+    # systemd unit status line: "[systemd  pid: 1] Starting <Description>...",
+    # "... Started <Description>." or, in newer systemd,
+    # "... Starting <unit> - <Description>..." / "... Finished <unit> - <Description>."
+    # (also Stopping / Stopped)
+    _SYSTEMD_UNIT_RE = re.compile(
+        r'\[systemd\s+pid:\s*(\d+)\]\s+(Starting|Started|Finished|Stopping|Stopped) (?:(\S+) - )?(.+?)\.*$')
+
+    @staticmethod
+    def extract_systemd_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the systemd process id from [systemd  pid: ####]"""
+        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_systemd_action(low_level_event: LowLevelEvent) -> str:
+        """Extract the systemd action: Starting, Started, Finished, Stopping or Stopped"""
+        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
+        return match.group(2) if match else ""
+
+    @staticmethod
+    def extract_systemd_unit_name(low_level_event: LowLevelEvent) -> str:
+        """Extract the unit name (e.g. motd-news.service), only written by newer systemd"""
+        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
+        return (match.group(3) or "") if match else ""
+
+    @staticmethod
+    def extract_systemd_unit(low_level_event: LowLevelEvent) -> str:
+        """Extract the unit description from "Starting [<unit> - ]<Description>..." and similar lines"""
+        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
+        return match.group(4) if match else ""
+
+    # Output of the Ubuntu motd-news script: "[50-motd-news  pid: N] <news line>"
+    _MOTD_NEWS_RE = re.compile(r'\[50-motd-news\s+pid:\s*(\d+)\]\s*(.*?)\s*$')
+
+    @staticmethod
+    def extract_motd_news_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the process id of the 50-motd-news script"""
+        match = Utils._MOTD_NEWS_RE.search(low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_motd_news_text(low_level_event: LowLevelEvent) -> str:
+        """Extract the news line written by the 50-motd-news script"""
+        match = Utils._MOTD_NEWS_RE.search(low_level_event.evidence)
+        return match.group(2) if match else ""
+
+    # apport SysV init script (log_daemon_msg + log_end_msg):
+    # "[apport  pid: N] * Starting automatic crash report generation: apport", "[apport  pid: N] ...done."
+    _APPORT_INIT_RE = re.compile(
+        r'\[apport\s+pid:\s*(\d+)\]\s+(?:\* (Starting|Stopping) .+?: apport|\.\.\.(done)\.)')
+
+    @staticmethod
+    def extract_apport_process(low_level_event: LowLevelEvent) -> str:
+        """Extract who wrote the apport line: apport (init script) or systemd (apport.service)"""
+        if Utils._APPORT_INIT_RE.search(low_level_event.evidence):
+            return "apport"
+        if Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence):
+            return "systemd"
+        return ""
+
+    @staticmethod
+    def extract_apport_action(low_level_event: LowLevelEvent) -> str:
+        """Extract the action: Starting, Stopping, Done (init script) or the systemd action"""
+        match = Utils._APPORT_INIT_RE.search(low_level_event.evidence)
+        if match:
+            return match.group(2) or "Done"
+        return Utils.extract_systemd_action(low_level_event)
+
+    @staticmethod
+    def extract_apport_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the process id of the apport init script or of systemd"""
+        match = Utils._APPORT_INIT_RE.search(low_level_event.evidence)
+        if match:
+            return match.group(1)
+        return Utils.extract_systemd_pid(low_level_event)
+
+    # OpenSSH sshd listen_on_addrs(): "Server listening on %s port %s%s%s." (optional " rdomain X")
+    _SSHD_LISTEN_RE = re.compile(
+        r'\[sshd\s+pid:\s*(\d+)\]\s+Server listening on (\S+) port (\d+)(?: rdomain (\S+?))?\.?$')
+
+    # systemd status line of ssh.service: "Starting OpenBSD Secure Shell server..." (older systemd)
+    _SSH_SERVICE_RE = re.compile(
+        r'\[systemd\s+pid:\s*(\d+)\]\s+(Starting|Started|Stopping|Stopped) OpenBSD Secure Shell server\.')
+
+    @staticmethod
+    def extract_ssh_server_process(low_level_event: LowLevelEvent) -> str:
+        """Extract who wrote the SSH server line: sshd or systemd (ssh.service)"""
+        if Utils._SSHD_LISTEN_RE.search(low_level_event.evidence):
+            return "sshd"
+        if Utils._SSH_SERVICE_RE.search(low_level_event.evidence):
+            return "systemd"
+        return ""
+
+    @staticmethod
+    def extract_ssh_server_action(low_level_event: LowLevelEvent) -> str:
+        """Extract the action: "Listening on <addr> port <port>" (sshd) or the systemd action"""
+        match = Utils._SSHD_LISTEN_RE.search(low_level_event.evidence)
+        if match:
+            return f"Listening on {match.group(2)} port {match.group(3)}"
+        match = Utils._SSH_SERVICE_RE.search(low_level_event.evidence)
+        return match.group(2) if match else ""
+
+    @staticmethod
+    def extract_ssh_server_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the process id of sshd or of systemd"""
+        match = (Utils._SSHD_LISTEN_RE.search(low_level_event.evidence)
+                 or Utils._SSH_SERVICE_RE.search(low_level_event.evidence))
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_sshd_listen_address(low_level_event: LowLevelEvent) -> str:
+        """Extract the address sshd listens on (0.0.0.0 = all IPv4, :: = all IPv6)"""
+        match = Utils._SSHD_LISTEN_RE.search(low_level_event.evidence)
+        return match.group(2) if match else ""
+
+    @staticmethod
+    def extract_sshd_listen_port(low_level_event: LowLevelEvent) -> str:
+        """Extract the port sshd listens on"""
+        match = Utils._SSHD_LISTEN_RE.search(low_level_event.evidence)
+        return match.group(3) if match else ""
+
+    # dbus-daemon: the bus prefix is "[system] " or "[session uid=N pid=N] " (bus.c log_prefix)
+    _DBUS_PREFIX_RE = re.compile(
+        r'\[dbus-daemon\s+pid:\s*(\d+)\]\s+(?:message repeated (\d+) times: \[ )?\[(system|session[^\]]*)\] ')
+    # activation.c: "Activating via systemd: service name='%s' unit='%s' requested by '%s' (%s)",
+    # "Activating systemd to hand-off: service name=...", "Activating service name='%s' requested by ...",
+    # "Successfully activated service '%s'"
+    _DBUS_ACTIVATION_RE = re.compile(
+        r"\] (?:(Activating via systemd|Activating systemd to hand-off|Activating)(?:: | )service name='([^']*)'"
+        r"|Successfully (activated) service '([^']*)')")
+
+    @staticmethod
+    def extract_dbus_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the dbus-daemon process id"""
+        match = Utils._DBUS_PREFIX_RE.search(low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_dbus_bus(low_level_event: LowLevelEvent) -> str:
+        """Extract the bus: system, or session with the uid and pid of its owner"""
+        match = Utils._DBUS_PREFIX_RE.search(low_level_event.evidence)
+        return match.group(3) if match else ""
+
+    @staticmethod
+    def extract_dbus_repeat_count(low_level_event: LowLevelEvent) -> str:
+        """Extract how many times the line was written (rsyslog "message repeated N times"), 1 if not repeated"""
+        match = Utils._DBUS_PREFIX_RE.search(low_level_event.evidence)
+        if not match:
+            return ""
+        return match.group(2) or "1"
+
+    @staticmethod
+    def extract_dbus_activation_action(low_level_event: LowLevelEvent) -> str:
+        """Extract the activation step: Activating via systemd, Activating systemd to hand-off, Activating or Activated"""
+        match = Utils._DBUS_ACTIVATION_RE.search(low_level_event.evidence)
+        if not match:
+            return ""
+        return match.group(1) or "Activated"
+
+    @staticmethod
+    def extract_dbus_service_name(low_level_event: LowLevelEvent) -> str:
+        """Extract the D-Bus service name, e.g. org.freedesktop.hostname1"""
+        match = Utils._DBUS_ACTIVATION_RE.search(low_level_event.evidence)
+        if not match:
+            return ""
+        return match.group(2) or match.group(4) or ""
+
+    @staticmethod
+    def extract_dbus_unit(low_level_event: LowLevelEvent) -> str:
+        """Extract the systemd unit started for the service (only for activation via systemd)"""
+        match = re.search(r"unit='([^']*)' requested by", low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_dbus_requester_command(low_level_event: LowLevelEvent) -> str:
+        """Extract the command of the process that asked for the service (comm="...")"""
+        match = re.search(r'requested by .*?comm="+([^"]*)"', low_level_event.evidence)
+        return match.group(1).strip() if match else ""
+
+    @staticmethod
+    def extract_dbus_requester_uid(low_level_event: LowLevelEvent) -> str:
+        """Extract the uid of the process that asked for the service"""
+        match = re.search(r"requested by '[^']*' \(uid=(\d+)", low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    # systemd manager (PID 1) start or re-execution, written as "[systemd  pid: 1] ..." or, through
+    # the kernel log, "systemd[1]: ..." (src/core/main.c):
+    # log_notice("Reexecuting."), log_info(PACKAGE_STRING " running in %ssystem mode. (...)"),
+    # log_info("Detected virtualization %s."), log_info("Detected architecture %s.")
+    _SYSTEMD_MANAGER_RE = re.compile(
+        r'(?:systemd\[(\d+)\]:|\[systemd\s+pid:\s*(\d+)\]) (?:(Reexecuting)\.|systemd (\S+) running in system mode'
+        r'|Detected (virtualization|architecture) (\S+?)\.)')
+    # kernel ratelimit of writes to /dev/kmsg (include/linux/ratelimit.h):
+    # "%s: %d output lines suppressed due to ratelimiting"
+    _KMSG_RATELIMIT_RE = re.compile(r'\] (\S+): (\d+) output lines suppressed due to ratelimiting')
+
+    @staticmethod
+    def extract_systemd_manager_action(low_level_event: LowLevelEvent) -> str:
+        """Extract the step: Reexecuting, Running, Detected virtualization/architecture or Output lines suppressed"""
+        match = Utils._SYSTEMD_MANAGER_RE.search(low_level_event.evidence)
+        if match:
+            if match.group(3):
+                return "Reexecuting"
+            if match.group(4):
+                return "Running"
+            return f"Detected {match.group(5)}"
+        if Utils._KMSG_RATELIMIT_RE.search(low_level_event.evidence):
+            return "Output lines suppressed"
+        return ""
+
+    @staticmethod
+    def extract_systemd_manager_detail(low_level_event: LowLevelEvent) -> str:
+        """Extract the detail: systemd version, virtualization, architecture or number of suppressed lines"""
+        match = Utils._SYSTEMD_MANAGER_RE.search(low_level_event.evidence)
+        if match:
+            return match.group(4) or match.group(6) or ""
+        match = Utils._KMSG_RATELIMIT_RE.search(low_level_event.evidence)
+        return f"{match.group(2)} lines" if match else ""
+
+    @staticmethod
+    def extract_systemd_manager_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the process id of systemd (1)"""
+        match = Utils._SYSTEMD_MANAGER_RE.search(low_level_event.evidence)
+        return (match.group(1) or match.group(2)) if match else ""
+
+    # systemd-journald.service (Description=Journal Service) started or stopped by systemd,
+    # and journald receiving the stop signal (src/basic/log.c: "Received SIG%s from PID %"PRIu32" (%s).")
+    _JOURNALD_UNIT_RE = re.compile(
+        r'(?:systemd\[(\d+)\]:|\[systemd\s+pid:\s*(\d+)\]) (Starting|Started|Finished|Stopping|Stopped) '
+        r'(?:systemd-journal(?:d|-flush)\.service - )?(Journal Service|Flush Journal to Persistent Storage)')
+
+    @staticmethod
+    def extract_journald_unit(low_level_event: LowLevelEvent) -> str:
+        """Extract the unit description: Journal Service or Flush Journal to Persistent Storage"""
+        match = Utils._JOURNALD_UNIT_RE.search(low_level_event.evidence)
+        return match.group(4) if match else ""
+    _JOURNALD_SIGNAL_RE = re.compile(
+        r'(?:systemd-journald\[(\d+)\]:|\[systemd-journald\s+pid:\s*(\d+)\]) Received (SIG\w+) from PID (\d+) \(([^)]*)\)')
+
+    @staticmethod
+    def extract_journald_process(low_level_event: LowLevelEvent) -> str:
+        """Extract who wrote the line: systemd (unit start/stop) or systemd-journald (signal)"""
+        if Utils._JOURNALD_SIGNAL_RE.search(low_level_event.evidence):
+            return "systemd-journald"
+        if Utils._JOURNALD_UNIT_RE.search(low_level_event.evidence):
+            return "systemd"
+        return ""
+
+    @staticmethod
+    def extract_journald_action(low_level_event: LowLevelEvent) -> str:
+        """Extract the action: Starting, Started, Stopping, Stopped or Received SIGTERM"""
+        match = Utils._JOURNALD_SIGNAL_RE.search(low_level_event.evidence)
+        if match:
+            return f"Received {match.group(3)}"
+        match = Utils._JOURNALD_UNIT_RE.search(low_level_event.evidence)
+        return match.group(3) if match else ""
+
+    @staticmethod
+    def extract_journald_signal_sender(low_level_event: LowLevelEvent) -> str:
+        """Extract who sent the signal, e.g. "systemd (PID 1)" or "systemd-shutdow (PID 1)" at shutdown"""
+        match = Utils._JOURNALD_SIGNAL_RE.search(low_level_event.evidence)
+        return f"{match.group(5)} (PID {match.group(4)})" if match else ""
+
+    @staticmethod
+    def extract_journald_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the process id of systemd-journald (signal line) or of systemd (unit line)"""
+        match = (Utils._JOURNALD_SIGNAL_RE.search(low_level_event.evidence)
+                 or Utils._JOURNALD_UNIT_RE.search(low_level_event.evidence))
+        return (match.group(1) or match.group(2)) if match else ""
+
+    # systemd network daemons: Description= of the unit file -> unit name
+    _SYSTEMD_NETWORK_UNITS = {
+        "Network Name Resolution": "systemd-resolved.service",
+        "Network Service": "systemd-networkd.service",
+        "Network Time Synchronization": "systemd-timesyncd.service",
+    }
+
+    @staticmethod
+    def extract_systemd_network_unit(low_level_event: LowLevelEvent) -> str:
+        """Extract the unit name of a systemd network daemon, also for the old format without it"""
+        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
+        if not match:
+            return ""
+        return match.group(3) or Utils._SYSTEMD_NETWORK_UNITS.get(match.group(4), "")
+
+    # systemd-networkd link configuration (networkd.c, networkd-link.c, networkd-dhcp4.c) and
+    # systemd-hostnamed host name change (hostnamed.c)
+    _NETWORKD_RE = re.compile(
+        r'\[(systemd-networkd|systemd-hostnamed)\s+pid:\s*(\d+)\]\s+(?:(\S+): )?'
+        r'(Enumeration completed|Configured|Gained IPv6LL|IPv6 successfully enabled'
+        r'|DHCPv4 address (\S+?)/(\d+)(?: via (\S+))?|Changed host name to \'([^\']*)\')')
+
+    @staticmethod
+    def extract_networkd_process(low_level_event: LowLevelEvent) -> str:
+        """Extract the daemon: systemd-networkd or systemd-hostnamed"""
+        match = Utils._NETWORKD_RE.search(low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_networkd_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the daemon process id"""
+        match = Utils._NETWORKD_RE.search(low_level_event.evidence)
+        return match.group(2) if match else ""
+
+    @staticmethod
+    def extract_networkd_interface(low_level_event: LowLevelEvent) -> str:
+        """Extract the network interface, e.g. ens3 (empty for messages about all links)"""
+        match = Utils._NETWORKD_RE.search(low_level_event.evidence)
+        return (match.group(3) or "") if match else ""
+
+    @staticmethod
+    def extract_networkd_event(low_level_event: LowLevelEvent) -> str:
+        """Extract the event: Enumeration completed, Configured, DHCPv4 address, Gained IPv6LL, IPv6 enabled, Host name changed"""
+        match = Utils._NETWORKD_RE.search(low_level_event.evidence)
+        if not match:
+            return ""
+        if match.group(5):
+            return "DHCPv4 address"
+        if match.group(8) is not None:
+            return "Host name changed"
+        return match.group(4)
+
+    @staticmethod
+    def extract_networkd_ip_address(low_level_event: LowLevelEvent) -> str:
+        """Extract the DHCPv4 address with its prefix length, e.g. 10.143.2.4/17"""
+        match = Utils._NETWORKD_RE.search(low_level_event.evidence)
+        return f"{match.group(5)}/{match.group(6)}" if match and match.group(5) else ""
+
+    @staticmethod
+    def extract_networkd_gateway(low_level_event: LowLevelEvent) -> str:
+        """Extract the DHCPv4 gateway"""
+        match = Utils._NETWORKD_RE.search(low_level_event.evidence)
+        return (match.group(7) or "") if match else ""
+
+    @staticmethod
+    def extract_networkd_host_name(low_level_event: LowLevelEvent) -> str:
+        """Extract the new host name set by systemd-hostnamed"""
+        match = Utils._NETWORKD_RE.search(low_level_event.evidence)
+        return (match.group(8) or "") if match else ""
+
+    # systemd-resolved start-up output (resolved-dns-trust-anchor.c, resolved-manager.c)
+    _RESOLVED_STARTUP_RE = re.compile(
+        r'\[systemd-resolved\s+pid:\s*(\d+)\]\s+(?:(\. IN DS) (\d+)|(Positive Trust Anchors):'
+        r'|(Negative trust anchors): (.*?)\s*$|(Using system hostname) \'([^\']*)\')')
+
+    @staticmethod
+    def extract_resolved_startup_item(low_level_event: LowLevelEvent) -> str:
+        """Extract the item: Positive trust anchor (DS), Positive Trust Anchors, Negative trust anchors or Using system hostname"""
+        match = Utils._RESOLVED_STARTUP_RE.search(low_level_event.evidence)
+        if not match:
+            return ""
+        if match.group(2):
+            return "Positive trust anchor (DS)"
+        return match.group(4) or match.group(5) or match.group(7)
+
+    @staticmethod
+    def extract_resolved_startup_detail(low_level_event: LowLevelEvent) -> str:
+        """Extract the detail: DS key tag, number of negative trust anchors or the host name"""
+        match = Utils._RESOLVED_STARTUP_RE.search(low_level_event.evidence)
+        if not match:
+            return ""
+        if match.group(3):
+            return f"key tag {match.group(3)}"
+        if match.group(6) is not None:
+            return f"{len(match.group(6).split())} domains"
+        return match.group(8) or ""
+
+    @staticmethod
+    def extract_resolved_startup_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the systemd-resolved process id"""
+        match = Utils._RESOLVED_STARTUP_RE.search(low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    # systemd-timesyncd (timesyncd-manager.c): "Synchronized to time server %s (%s)." (v237),
+    # "Contacted time server %s (%s)." (newer), "Network configuration changed, trying to establish connection."
+    _TIMESYNCD_RE = re.compile(
+        r'\[systemd-timesyncd\s+pid:\s*(\d+)\]\s+(?:(Synchronized|Contacted)(?: to)? time server (\S+) \(([^)]*)\)'
+        r'|(Network configuration changed)\W+trying to establish connection)')
+
+    @staticmethod
+    def extract_timesyncd_action(low_level_event: LowLevelEvent) -> str:
+        """Extract the action: Synchronized, Contacted or Network configuration changed"""
+        match = Utils._TIMESYNCD_RE.search(low_level_event.evidence)
+        return (match.group(2) or match.group(5)) if match else ""
+
+    @staticmethod
+    def extract_timesyncd_server(low_level_event: LowLevelEvent) -> str:
+        """Extract the time server address and port, e.g. 91.189.89.198:123"""
+        match = Utils._TIMESYNCD_RE.search(low_level_event.evidence)
+        return (match.group(3) or "") if match else ""
+
+    @staticmethod
+    def extract_timesyncd_server_name(low_level_event: LowLevelEvent) -> str:
+        """Extract the time server name, e.g. ntp.ubuntu.com"""
+        match = Utils._TIMESYNCD_RE.search(low_level_event.evidence)
+        return (match.group(4) or "") if match else ""
+
+    @staticmethod
+    def extract_timesyncd_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the systemd-timesyncd process id"""
+        match = Utils._TIMESYNCD_RE.search(low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_apache_dummy_server(low_level_event: LowLevelEvent) -> str:
+        """Extract the server description sent in the Apache internal dummy connection, e.g. Apache/2.4.29 (Ubuntu) OpenSSL/1.1.1"""
+        match = re.search(r'user_agent: (.+?) \(internal dummy connection\)', low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_web_browser(low_level_event: LowLevelEvent) -> str:
+        """Extract the browser and its version from the user agent, e.g. HeadlessChrome/97.0.4692.71"""
+        match = re.search(r'user_agent: Mozilla/5\.0 \(.*?\b((?:Headless)?Chrome|Firefox)/([\d.]+)',
+                          low_level_event.evidence)
+        return f"{match.group(1)}/{match.group(2)}" if match else ""
+
+    # Generic syslog keys (generic_keys.py SYSLOG_KEYS), for atlas rules without keys.
+    # Plaso syslog / journal: "[process  pid: N] message" (journal lines start with the host name);
+    # kernel log: "[kernel] [uptime] process[N]: message" or "[kernel] [uptime] message".
+    _SYSLOG_LINE_RE = re.compile(r'\[([^\]\s]+)\s+pid:\s*(\d+)\]\s+(.*)$', re.DOTALL)
+    _KERNEL_LINE_RE = re.compile(
+        r'\[kernel\]\s+(?:\[\s*[\d.]+\]\s+)?(?:([^\s\[\]:]+)\[(\d+)\]:\s+)?(.*)$', re.DOTALL)
+
+    @staticmethod
+    def _syslog_parts(evidence: str):
+        match = Utils._SYSLOG_LINE_RE.search(evidence)
+        if match:
+            return match.group(1), match.group(2), match.group(3)
+        match = Utils._KERNEL_LINE_RE.search(evidence)
+        if match:
+            return match.group(1) or "kernel", match.group(2) or "", match.group(3)
+        return "", "", evidence.strip()
+
+    @staticmethod
+    def extract_syslog_process(low_level_event: LowLevelEvent) -> str:
+        """Extract the process that wrote the log line, e.g. systemd-timesyncd (kernel for kernel lines)"""
+        return Utils._syslog_parts(low_level_event.evidence)[0]
+
+    @staticmethod
+    def extract_syslog_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the process id of the process that wrote the log line"""
+        return Utils._syslog_parts(low_level_event.evidence)[1]
+
+    @staticmethod
+    def extract_syslog_message(low_level_event: LowLevelEvent) -> str:
+        """Extract the log message without the process prefix (the whole text for other lines)"""
+        return Utils._syslog_parts(low_level_event.evidence)[2].strip()
+
+    # systemd-resolved: "Grace period over, resuming full feature set (X) for DNS server S."
+    # (Plaso shows the comma as two spaces)
+    _RESOLVED_GRACE_RE = re.compile(
+        r'\[systemd-resolved\s+pid:\s*(\d+)\]\s+Grace period over\W+resuming full feature set '
+        r'\(([^)]*)\) for DNS server (\S+?)\.?$')
+
+    @staticmethod
+    def extract_resolved_pid(low_level_event: LowLevelEvent) -> str:
+        """Extract the systemd-resolved process id"""
+        match = Utils._RESOLVED_GRACE_RE.search(low_level_event.evidence)
+        return match.group(1) if match else ""
+
+    @staticmethod
+    def extract_resolved_feature_set(low_level_event: LowLevelEvent) -> str:
+        """Extract the resumed DNS feature set, e.g. UDP+EDNS0"""
+        match = Utils._RESOLVED_GRACE_RE.search(low_level_event.evidence)
+        return match.group(2) if match else ""
+
+    @staticmethod
+    def extract_resolved_dns_server(low_level_event: LowLevelEvent) -> str:
+        """Extract the DNS server address"""
+        match = Utils._RESOLVED_GRACE_RE.search(low_level_event.evidence)
+        return match.group(3) if match else ""
+
     @staticmethod
     def extract_webshell_command(low_level_event: LowLevelEvent) -> str:
         """Extract the command executed in web shell request"""

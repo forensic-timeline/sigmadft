@@ -41,7 +41,7 @@ class AnomalyDetection(Analysis):
     def run(self, ctx, rules="all"):
         from sigmadft.graph import cases   # :Case properties of each stage
 
-        csv_path = Path(ctx.case["source_csv"])
+        csv_path = cases.source_csv_path(ctx.case)
         if not csv_path.exists():
             raise AnalysisError(f"The log file of this case is missing: {csv_path}", 409)
         decode = bool(ctx.case.get("decode"))

@@ -12,6 +12,7 @@ from sigmadft.core.timeline import HighLevelTimeline
 from sigmadft.analyses.detection.low_timeline import LowLevelTimeline
 from sigmadft.analyses.detection.rule import KeyDefinition, Rule, RuleLevel
 from sigmadft.analyses.detection.extractors import Utils
+from sigmadft.analyses.detection.generic_keys import select_atlas_generic_keys
 from datetime import datetime
 
 
@@ -85,8 +86,10 @@ def CreateHighTimeline(low_level_timeline: LowLevelTimeline, rule: Rule, start_i
                 process_keys(high_event, low_level_event, rule.key_selector(low_level_event))
         else:
             high_event.type = rule.high_level_event.type
-            # Process each key definition
-            process_keys(high_event, low_level_event, rule.high_level_event.keys)
+            # Process each key definition; a rule without keys gets the generic
+            # keys of the kind of log line (generic_keys.py)
+            keys = rule.high_level_event.keys or select_atlas_generic_keys(low_level_event)
+            process_keys(high_event, low_level_event, keys)
 
             # Set description after key definition
             high_event.description = format_description(

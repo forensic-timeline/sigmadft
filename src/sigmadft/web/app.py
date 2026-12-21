@@ -393,7 +393,7 @@ _cases = Cases(lambda: connection(), lambda: driver())
 async def create_case(request: Request, name: str = Query(...), decode: bool = Query(True),
                       overwrite: bool = Query(False)) -> Dict[str, Any]:
     """New case from a Plaso CSV sent as the raw request body: saved as
-    dataset/uploads/<name>.csv, database sigmadft-<name> created, import job
+    results/uploads/<name>.csv, database sigmadft-<name> created, import job
     started (graph only; analysis runs afterwards from Analysis). Returns {db, job}."""
     _local_only(request)
     try:
@@ -408,7 +408,7 @@ async def create_case(request: Request, name: str = Query(...), decode: bool = Q
 @app.delete("/api/cases/{db}")
 def delete_case(db: str, request: Request) -> Dict[str, Any]:
     """Delete a case: DROP DATABASE and the case's files in results/
-    (sigmadft-* only, from this machine only). dataset/uploads is kept."""
+    (sigmadft-* only, from this machine only). The uploaded CSV is kept."""
     _local_only(request)
     _check(db)
     try:

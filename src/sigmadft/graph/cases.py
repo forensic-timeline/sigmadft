@@ -26,6 +26,28 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# Uploaded CSVs live in results/uploads/ (since 2026-12-21). Cases uploaded before
+# kept the CSV in dataset/uploads/ (with a copy in results/uploads/), and their
+# :Case node still names that path; the duplicate in dataset/uploads/ is gone.
+UPLOAD_FOLDER = ("results", "uploads")
+LEGACY_UPLOAD_FOLDER = ("dataset", "uploads")
+
+
+def source_csv_path(case: Dict[str, Any]) -> Path:
+    """The log file of a case (:Case.source_csv). An old upload path
+    dataset/uploads/<name>.csv that no longer exists is read from
+    results/uploads/<name>.csv."""
+    path = Path(case["source_csv"])
+    if path.exists():
+        return path
+    from sigmadft.graph import config
+    if path.parent.resolve() == config.PROJECT_ROOT.joinpath(*LEGACY_UPLOAD_FOLDER).resolve():
+        moved = config.PROJECT_ROOT.joinpath(*UPLOAD_FOLDER, path.name)
+        if moved.exists():
+            return moved
+    return path
+
+
 def import_props(database: str, csv_path: str, rows: int, decode: bool) -> Dict[str, Any]:
     props = {"name": database, "source_csv": str(Path(csv_path).resolve()), "rows": rows,
              "decode": decode, "imported_at": now(), "stage": "imported"}

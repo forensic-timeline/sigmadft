@@ -8,10 +8,10 @@ command line tools:
     <analysis>     a sigmadft.analyses plugin (anomaly, reconstruction, ...),
                    run through sigmadft.analyses.runner
 
-Files follow the project layout: an upload is saved as
-dataset/uploads/<name>.csv, and results go to the mirrored folder
-results/uploads/ with the CLI names (e.g. all_decoded_<name>.json, .csv and
-_grouped). The stage of each case is kept in its :Case node.
+Files: an upload is saved once, as results/uploads/<name>.csv, and its results
+go to the same folder with the CLI names (e.g. all_decoded_<name>.json, .csv and
+_grouped). A case of a dataset CSV writes its results to the folder of results/
+that mirrors dataset/. The stage of each case is kept in its :Case node.
 """
 
 import csv
@@ -19,7 +19,6 @@ import io
 import json
 import os
 import re
-import shutil
 import threading
 import time
 import traceback
@@ -41,10 +40,10 @@ from sigmadft.analyses import AnalysisError, runner
 PROJECT_ROOT = Path(__file__).resolve().parents[3]   # src/sigmadft/web/<file> -> project root
 DATASET_DIR = PROJECT_ROOT / "dataset"
 RESULTS_DIR = PROJECT_ROOT / "results"
-UPLOAD_DIR = DATASET_DIR / "uploads"
-# A copy of every uploaded CSV (the file as the user sent it from their device);
-# the case itself reads the one in UPLOAD_DIR
-UPLOAD_COPY_DIR = RESULTS_DIR / "uploads"
+# Uploaded CSVs (since 2026-12-21 only here, next to their results). Cases
+# uploaded before name dataset/uploads/<name>.csv in their :Case node; that
+# file was moved here (see sigmadft.graph.cases.source_csv_path)
+UPLOAD_DIR = RESULTS_DIR / "uploads"
 
 PLASO_COLUMNS = ["datetime", "timestamp_desc", "source", "source_long", "message",
                  "parser", "display_name", "tag"]
@@ -80,9 +79,13 @@ def database_for(slug: str) -> str:
 
 
 def results_dir_for(csv_path: Path) -> Path:
-    """results/ mirrors dataset/: dataset/<path>/x.csv -> results/<path>/."""
+    """results/ mirrors dataset/: dataset/<path>/x.csv -> results/<path>/; a CSV
+    inside results/ (an upload, results/uploads/x.csv) -> its own folder."""
+    folder = csv_path.resolve().parent
+    if folder.is_relative_to(RESULTS_DIR.resolve()):
+        return folder
     try:
-        return RESULTS_DIR / csv_path.resolve().parent.relative_to(DATASET_DIR.resolve())
+        return RESULTS_DIR / folder.relative_to(DATASET_DIR.resolve())
     except ValueError:
         return RESULTS_DIR
 
@@ -90,8 +93,9 @@ def results_dir_for(csv_path: Path) -> Path:
 def result_files(info: Dict[str, Any]) -> List[Path]:
     """The case's files in results/ (from its :Case facts): detection and
     grouped output of every rule source (json + csv, the case's decode
-    setting) and, for an uploaded case, its copy in results/uploads.
-    Only existing files inside results/ are returned."""
+    setting). The uploaded CSV itself (results/uploads/<name>.csv) is never
+    returned: it is the case's only copy of the log. Only existing files
+    inside results/ are returned."""
     src = info.get("source_csv")
     if not src:
         return []
@@ -108,11 +112,12 @@ def result_files(info: Dict[str, Any]) -> List[Path]:
         if info.get(key):
             p = Path(info[key])
             names.update({p, p.with_suffix(".csv"), p.with_suffix(".json")})
-    try:
-        if csv_path.resolve().parent == UPLOAD_DIR.resolve():
-            names.add(UPLOAD_COPY_DIR / csv_path.name)
-    except OSError:
-        pass
+    keep = set()
+    for p in (csv_path, cases.source_csv_path(info)):
+        try:
+            keep.add(p.resolve())
+        except OSError:
+            pass
     root = RESULTS_DIR.resolve()
     out = []
     for p in names:
@@ -120,7 +125,7 @@ def result_files(info: Dict[str, Any]) -> List[Path]:
             r = p.resolve()
         except OSError:
             continue
-        if r.is_file() and r.is_relative_to(root):
+        if r.is_file() and r.is_relative_to(root) and r not in keep:
             out.append(r)
     return sorted(set(out))
 
@@ -261,8 +266,8 @@ class Cases:
 
     def delete_case(self, db: str, remove_results: bool = False) -> Dict[str, Any]:
         """Drop the case database (DROP DATABASE). The uploaded CSV
-        (dataset/uploads) is kept. remove_results: the case's files in
-        results/ are deleted too (see result_files); otherwise kept."""
+        (results/uploads/<name>.csv) is kept. remove_results: the case's result
+        files in results/ are deleted too (see result_files); otherwise kept."""
         config.check_database_name(db)
         with _jobs_lock:
             running = active_job(db)
@@ -339,11 +344,6 @@ class Cases:
         finally:
             if part.exists():
                 part.unlink()
-        UPLOAD_COPY_DIR.mkdir(parents=True, exist_ok=True)
-        copy = UPLOAD_COPY_DIR / target.name
-        copy_part = copy.with_suffix(".csv.part")
-        shutil.copyfile(target, copy_part)
-        copy_part.replace(copy)
         return self.start_import(db, target, decode, replace=exists)
 
     def start_import(self, db: str, csv_path: Path, decode: bool, replace: bool = False) -> Job:

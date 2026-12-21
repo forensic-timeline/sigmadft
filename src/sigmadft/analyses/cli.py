@@ -40,10 +40,14 @@ class ConsoleReporter:
 
 
 def mirror_dir(results_root: Path, dataset_root: Path):
-    """results/ mirrors dataset/: dataset/<path>/x.csv -> results/<path>/ (as the web app)."""
+    """results/ mirrors dataset/: dataset/<path>/x.csv -> results/<path>/ (as the web app);
+    a CSV inside results/ (an upload, results/uploads/x.csv) -> its own folder."""
     def output_dir(csv_path) -> Path:
+        folder = Path(csv_path).resolve().parent
+        if folder.is_relative_to(results_root.resolve()):
+            return folder
         try:
-            return results_root / Path(csv_path).resolve().parent.relative_to(dataset_root.resolve())
+            return results_root / folder.relative_to(dataset_root.resolve())
         except ValueError:
             return results_root
     return output_dir
