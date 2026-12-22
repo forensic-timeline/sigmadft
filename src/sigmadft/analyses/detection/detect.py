@@ -38,10 +38,12 @@ def build_low_timeline(input_path: str, decode: bool = False) -> LowLevelTimelin
 
 
 def load_rules(rule_source: str, log: Log = _quiet) -> List[Rule]:
-    """Every rule of the source ('atlas', 'sigma', 'sec' or 'all'), loaded by its adapter."""
+    """Every rule of the source (RULE_SOURCES), loaded by its adapter. 'all' = every
+    source except those that must be named (RuleAdapter.in_all is False)."""
     if rule_source not in RULE_SOURCES:
         raise ValueError(f"Unknown rule source '{rule_source}' (use {', '.join(RULE_SOURCES)}).")
-    sources = list(ADAPTERS) if rule_source == "all" else [rule_source]
+    sources = ([name for name, adapter in ADAPTERS.items() if adapter.in_all]
+               if rule_source == "all" else [rule_source])
     files = []
     for source in sources:
         adapter = get_adapter(source)

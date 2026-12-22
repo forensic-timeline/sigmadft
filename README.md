@@ -69,6 +69,17 @@ The Sigma rules (rule source `sigma`, also used by `all`) are read from
 example `linux` and `web` for Linux servers with web logs. Every `*.yml` file
 under `rules-anomaly/sigma/` is loaded, in any subfolder.
 
+Rule source `wazuh` (not part of `all`) reads [Wazuh 4](https://github.com/wazuh/wazuh/tree/v4.14.0/ruleset/rules)
+rule files (`*.xml`, GPLv2), unchanged, from `rules-anomaly/wazuh/`. As in Wazuh, a
+line gets one rule at most. Rules that need earlier lines (`frequency`,
+`if_matched_sid`, `if_fts`) are skipped with a warning.
+
+It also reads [Wazuh 5](https://documentation.wazuh.com/current/user-manual/data-analysis/rules.html)
+rules (`*.yaml`, `*.yml`) of your own from the same folder. Fields available:
+`message`, `process.name`, and for web logs `url.*`, `http.request.method`,
+`http.request.referrer`, `http.response.status_code`, `user_agent.original` and
+`source.ip`. A rule that needs another field is skipped with a warning.
+
 ```bash
 # Download only the chosen folders of the SigmaHQ repository
 git clone --depth 1 --filter=blob:none --sparse https://github.com/SigmaHQ/sigma.git sigmahq
@@ -226,7 +237,7 @@ sigmadft -h
 |--------|----------|-------------|
 | `-i`, `--input_path` | Yes | Path to a Plaso CSV timeline. |
 | `-o`, `--output_path` | Yes | Output file. The format follows the extension: `.json` or `.csv`. |
-| `-s`, `--rule-source` | No | Rule source: `atlas` (default), `sigma`, or `all` (both). See [Rule Sources](#rule-sources). |
+| `-s`, `--rule-source` | No | Rule source: `atlas` (default), `sigma`, `sec`, `wazuh`, or `all` (atlas, sigma and sec). See [Rule Sources](#rule-sources). |
 | `-d`, `--decode` | No | Decode encoded payloads before matching. See [Payload Decoding](#payload-decoding). |
 | `-r`, `--rules` | No | Folder of the detection rules (with `atlas/` and `sigma/`). Default: `SIGMADFT_RULES`, else `rules-anomaly/`. |
 
@@ -256,6 +267,7 @@ source.
 |---------------|--------|--------|--------------|
 | `atlas` (default) | `rules/atlas/rules/` | Native SigmaDFT format: `detection.keywords` (modifiers `re`, `all`), or several keyword groups `keywords_group_1`, `keywords_group_2`, ... combined by `condition` (`and`, `or`, `not`, parentheses), plus `high_level_event` (type, description template, extracted keys). | `type`, `description` and `keys` from `high_level_event`. |
 | `sigma` | `rules/sigma/` | Standard [Sigma](https://github.com/SigmaHQ/sigma-specification) rules, parsed with [pySigma](https://github.com/SigmaHQ/pySigma): field selections, modifiers (`contains`, `startswith`, `endswith`, `all`, `re`, `cidr`, `cased`, ...) and conditions (`and`, `or`, `not`, `1 of`, `all of`). | `type` = rule `title`, `description` = rule `description`, `category` = `logsource` category/service/product, generic `keys` chosen by the kind of log line (see below). |
+| `wazuh` | `rules-anomaly/wazuh/` | [Wazuh 4](https://documentation.wazuh.com/4.14/user-manual/ruleset/ruleset-xml-syntax/rules.html) XML and [Wazuh 5](https://documentation.wazuh.com/current/user-manual/data-analysis/rules.html) YAML rules | `type` and `description` from the rule description, `category` from its group, generic `keys` per log type; at most one Wazuh 4 rule per line |
 | `all` | both | Atlas and Sigma rules in a single run. | Both of the above, merged into one timeline. |
 
 **How Sigma rules are matched.** A Plaso CSV row has no structured fields

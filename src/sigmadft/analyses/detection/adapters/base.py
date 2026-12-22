@@ -45,6 +45,8 @@ class RuleAdapter(ABC):
     name: str = ""
     # Folder (relative to rules_root()) that holds this source's rules
     rules_subdir: str = ""
+    # False: only used when named (-s <name>), not part of -s all
+    in_all: bool = True
 
     @property
     def rules_dir(self) -> str:

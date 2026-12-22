@@ -32,7 +32,7 @@ class AnomalyDetection(Analysis):
     params = [
         Param("rules", "choice", default="all", label="Rules",
               choices=[("all", "All rules"), ("atlas", "Atlas rules"), ("sigma", "Sigma rules"),
-                       ("sec", "SEC rules")],
+                       ("sec", "SEC rules"), ("wazuh", "Wazuh rules")],
               help="Which set of rules to match the log lines against."),
     ]
 

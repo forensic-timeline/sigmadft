@@ -47,7 +47,8 @@ def main():
         required=False,
         default="atlas",
         choices=pipeline.RULE_SOURCES,
-        help="Rule source to use: atlas (default), sigma, sec (SEC .conf rules), or all.",
+        help="Rule source to use: atlas (default), sigma, sec (SEC .conf rules), "
+        "wazuh (Wazuh 4 XML and Wazuh 5 YAML rules), or all (atlas, sigma and sec).",
     )
     parser.add_argument(
         "-d",
