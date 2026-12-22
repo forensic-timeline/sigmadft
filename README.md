@@ -45,7 +45,10 @@ The detection rules are not part of this repository. They are data, kept in the
 folder `rules-anomaly/` at the repository root, with one subfolder per rule
 source. Only one example rule per source is in the repository
 (`rules-anomaly/atlas/example-rule.yaml.example`,
-`rules-anomaly/sigma/example-rule.yaml.example`, each naming the repository it
+`rules-anomaly/sigma/example-rule.yaml.example`,
+`rules-anomaly/sec/example-rule.conf.example`,
+`rules-anomaly/wazuh/v4/example-rule.xml.example`,
+`rules-anomaly/wazuh/v5/example-rule.yaml.example`, each naming the source it
 comes from). The `.example` extension keeps them out of the detection; everything
 else in that folder is ignored by git.
 

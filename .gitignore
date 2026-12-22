@@ -56,6 +56,14 @@ rules-anomaly/sigma/*
 !rules-anomaly/sec/
 rules-anomaly/sec/*
 !rules-anomaly/sec/example-rule.conf.example
+!rules-anomaly/wazuh/
+rules-anomaly/wazuh/*
+!rules-anomaly/wazuh/v4/
+rules-anomaly/wazuh/v4/*
+!rules-anomaly/wazuh/v4/example-rule.xml.example
+!rules-anomaly/wazuh/v5/
+rules-anomaly/wazuh/v5/*
+!rules-anomaly/wazuh/v5/example-rule.yaml.example
 
 # ===== File lokal =====
 /db.json

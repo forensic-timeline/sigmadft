@@ -1,0 +1,79 @@
+# Example of a Wazuh 5 rule, rewritten by hand from Wazuh 4 rule 5902
+# (rules-anomaly/wazuh/v4/0020-syslog_rules.xml, GPLv2).
+#
+# Original rule:   https://github.com/wazuh/wazuh/blob/v4.14.0/ruleset/rules/0020-syslog_rules.xml
+# Migration guide: https://github.com/wazuh/wazuh/blob/v5.0.0/docs/guide/migration/rules-4x-to-5x.md
+# Rule format:     https://documentation.wazuh.com/current/user-manual/data-analysis/rules.html
+# Field names:     https://github.com/wazuh/wazuh-indexer-plugins/blob/v5.0.0/wcs/stateless/events/main/docs/fields.csv
+#
+# Wazuh 4:
+#   <rule id="5902" level="8">
+#     <match>^new user|^new account added</match>
+#     <description>New user added to the system.</description>
+#     <mitre><id>T1136</id></mitre>
+#     <group>pci_dss_10.2.7, ... ,</group>
+#   </rule>
+#
+# Source message: https://zenodo.org/records/15708611
+# Example message: [useradd  pid: 11511] new user: name=targetuser  UID=1004  GID=1004  home=/home/targetuser  shell=/bin/bash  from=/dev/pts/1
+metadata:
+  title: New user added to the system
+  author: Wazuh, Inc. (Wazuh 4 rule), SigmaDFT (rewritten for Wazuh 5)
+  description: Detects the log message written when a local user account is created.
+  references:
+    - Migrated from 4.x rule 5902
+    - https://github.com/shadow-maint/shadow/blob/4.13/src/useradd.c
+    - https://attack.mitre.org/techniques/T1136/
+id: 0d6f3b52-8c1e-4f7a-9b64-2e5a7c91d3f8   # Wazuh replaces it when the rule is created
+status: experimental
+level: medium                # Wazuh 4 level 8
+enabled: true
+tags:
+  - attack.persistence
+  - attack.t1136
+logsource:
+  product: linux             # replace with the title of your integration
+  service: useradd
+detection:
+  selection:
+    message|startswith:      # case-sensitive, unlike <match> in Wazuh 4
+      - new user
+      - new account added
+  condition: selection
+falsepositives:
+  - Accounts created by an administrator or by a package installation
+mitre:
+  tactic:
+    id:
+      - TA0003
+    name:
+      - Persistence
+  technique:
+    id:
+      - T1136
+    name:
+      - Create Account
+  subtechnique:
+    id: []
+    name: []
+compliance:                  # from <group>; gpg13 has no equivalent in Wazuh 5
+  pci_dss:
+    - "10.2.7"
+    - "10.2.5"
+    - "8.1.2"
+  gdpr:
+    - IV_35.7.d
+    - IV_32.2
+  hipaa:
+    - 164.312.b
+    - 164.312.a.2.I
+    - 164.312.a.2.II
+  nist_800_53:
+    - AU.14
+    - AC.7
+    - AC.2
+    - IA.4
+  tsc:
+    - CC6.8
+    - CC7.2
+    - CC7.3

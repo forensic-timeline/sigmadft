@@ -1,0 +1,23 @@
+<!--
+  Example of a Wazuh 4 rule: rule 5902, unchanged (GPLv2, Copyright (C) Wazuh, Inc.).
+  Copy it to a name that ends with .xml to use it (rule source: wazuh).
+
+  Dir rule:       https://github.com/wazuh/wazuh/blob/v4.14.0/ruleset/rules
+  Original rule:  https://github.com/wazuh/wazuh/blob/v4.14.0/ruleset/rules/0020-syslog_rules.xml
+  Rule format:    https://documentation.wazuh.com/4.14/user-manual/ruleset/ruleset-xml-syntax/rules.html
+  Severity level: https://documentation.wazuh.com/4.14/user-manual/ruleset/rules/rules-classification.html
+  Log message:    https://github.com/shadow-maint/shadow/blob/4.13/src/useradd.c
+
+  Source message: https://zenodo.org/records/15708611
+  Example message: [useradd  pid: 11511] new user: name=targetuser  UID=1004  GID=1004  home=/home/targetuser  shell=/bin/bash  from=/dev/pts/1
+-->
+<group name="syslog,adduser,">
+  <rule id="5902" level="8">
+    <match>^new user|^new account added</match>
+    <description>New user added to the system.</description>
+    <mitre>
+      <id>T1136</id>
+    </mitre>
+    <group>pci_dss_10.2.7,pci_dss_10.2.5,pci_dss_8.1.2,gpg13_4.13,gdpr_IV_35.7.d,gdpr_IV_32.2,hipaa_164.312.b,hipaa_164.312.a.2.I,hipaa_164.312.a.2.II,nist_800_53_AU.14,nist_800_53_AC.7,nist_800_53_AC.2,nist_800_53_IA.4,tsc_CC6.8,tsc_CC7.2,tsc_CC7.3,</group>
+  </rule>
+</group>
