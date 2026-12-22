@@ -509,7 +509,7 @@ def required_literals(sigma_rule: SigmaRule) -> Optional[Clauses]:
 # against lines of that type (Plaso parser; the file path is a fallback for
 # other text parsers, never for file-system rows such as filestat, whose
 # message is a file's metadata, not a log line). Any other logsource
-# (process_creation, auditd, Windows, ...) is matched against every line.
+# (process_creation, Windows, ...) is matched against every line.
 
 _WEB_CATEGORIES = ("proxy", "webserver")
 _SYSLOG_CATEGORIES = ("sshd",)
@@ -519,21 +519,33 @@ _NOT_A_LOG_LINE = ("filestat",)
 # log lines, where a value such as Image|endswith '/dirb' would only hit a
 # requested URI (e.g. "GET /dirb"); every other line is still matched.
 _HOST_CATEGORIES = ("process_creation", "file_event", "network_connection")
-_HOST_SERVICES = ("auditd",)
+# Linux Audit rules: only audit records, whose fields (type=PATH, type=TTY, ...)
+# are otherwise found in unrelated text such as "TTY=pts/0" of a sudo line. A
+# record is recognised by its "audit(<time>:<serial>)" stamp, because the kernel
+# also writes audit records to syslog and the journal, or by the audit log file.
+_AUDIT_SERVICES = ("auditd",)
+_AUDIT_PARSERS = ("selinux",)
+_AUDIT_FILES = ("audit.log",)
+_AUDIT_STAMP = re.compile(r"\baudit\(\d+")
 
 
 _LOG_KIND_CACHE = "_sigma_log_kind"
 
 
 def _log_kind(low_level_event):
-    """(is web log line, is syslog line), computed once per line and cached on
+    """(is web log line, is syslog line, is audit record), computed once per line and cached on
     the event: every gated rule asks it again for every line (millions of calls)."""
     kind = low_level_event.__dict__.get(_LOG_KIND_CACHE)
     if kind is None:
         parser, path = _parser_and_path(low_level_event)
         log_line = parser not in _NOT_A_LOG_LINE
-        kind = (parser in _WEB_PARSERS or (log_line and any(f in path for f in _WEB_FILES)),
-                parser in _AUTH_PARSERS or (log_line and any(f in path for f in _AUTH_FILES)))
+        web = parser in _WEB_PARSERS or (log_line and any(f in path for f in _WEB_FILES))
+        text = getattr(low_level_event, "raw_evidence", None) or low_level_event.evidence or ""
+        kind = (web,
+                parser in _AUTH_PARSERS or (log_line and any(f in path for f in _AUTH_FILES)),
+                parser.endswith(_AUDIT_PARSERS)
+                or (log_line and not web and (any(f in path for f in _AUDIT_FILES)
+                                              or _AUDIT_STAMP.search(text) is not None)))
         low_level_event.__dict__[_LOG_KIND_CACHE] = kind
     return kind
 
@@ -546,6 +558,10 @@ def is_syslog_event(low_level_event) -> bool:
     return _log_kind(low_level_event)[1]
 
 
+def is_audit_event(low_level_event) -> bool:
+    return _log_kind(low_level_event)[2]
+
+
 def logsource_filter(sigma_rule: SigmaRule):
     """Event filter for the rule's logsource (None = every line)."""
     ls = sigma_rule.logsource
@@ -555,7 +571,9 @@ def logsource_filter(sigma_rule: SigmaRule):
         return is_web_event
     if category in _SYSLOG_CATEGORIES or service in _SYSLOG_SERVICES:
         return is_syslog_event
-    if category in _HOST_CATEGORIES or service in _HOST_SERVICES:
+    if service in _AUDIT_SERVICES:
+        return is_audit_event
+    if category in _HOST_CATEGORIES:
         return _not_web_event
     return None
 
