@@ -286,7 +286,7 @@ class Rule:
     references: List[str] = field(default_factory=list)
     tags: List[str] = field(default_factory=list)
     is_sigma_rule: bool = field(default=False)
-    # Rule source / adapter name ("atlas", "sigma", "sec", "wazuh")
+    # Rule source / adapter name ("atlas", "sigma", "sec", "wazuh", "crs")
     source: str = field(default="atlas")
     # Rule file path relative to the rules folder (rules_root(); forward slashes), set by
     # load_rules; an adapter with several rules per file presets a suffix (e.g. "#L12")

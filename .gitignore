@@ -64,6 +64,9 @@ rules-anomaly/wazuh/v4/*
 !rules-anomaly/wazuh/v5/
 rules-anomaly/wazuh/v5/*
 !rules-anomaly/wazuh/v5/example-rule.yaml.example
+!rules-anomaly/coreruleset/
+rules-anomaly/coreruleset/*
+!rules-anomaly/coreruleset/example-rule.conf.example
 
 # ===== File lokal =====
 /db.json

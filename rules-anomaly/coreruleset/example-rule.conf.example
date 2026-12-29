@@ -1,0 +1,67 @@
+# ------------------------------------------------------------------------
+# OWASP CRS ver.4.32.0
+# Copyright (c) 2006-2020 Trustwave and contributors. All rights reserved.
+# Copyright (c) 2021-2026 CRS project. All rights reserved.
+#
+# The OWASP CRS is distributed under
+# Apache Software License (ASL) version 2
+# https://github.com/coreruleset/coreruleset/blob/v4.32.0/LICENSE
+# ------------------------------------------------------------------------
+# Example of OWASP CRS rules: rules 913100 and 942270, unchanged.
+# This file is not loaded (extension .example). SigmaDFT loads every *.conf under
+# rules-anomaly/coreruleset/ (rule source: crs): copy it to a name that ends with
+# .conf to use it. Only rules with the tag paranoia-level/1 are used. A rule with
+# @pmFromFile also needs the .data file it names, in the same folder.
+#
+# Dir rule:    https://github.com/coreruleset/coreruleset/tree/v4.32.0/rules
+# Rule format: https://github.com/owasp-modsecurity/ModSecurity/wiki/Reference-Manual-(v2.x)
+# Level:       CRITICAL = high (scanner rules: medium), ERROR and WARNING = medium,
+#              NOTICE = low
+
+# ===== Scanner =====
+# Original rule: https://github.com/coreruleset/coreruleset/blob/v4.32.0/rules/REQUEST-913-SCANNER-DETECTION.conf
+# Source message: https://zenodo.org/records/5789064
+# Example message: http_request: GET / HTTP/1.1 from: 172.19.131.174 code: 200 referer: https://intranet.smith.russellmitchell.com user_agent: WPScan v3.8.20 (https://wpscan.com/wordpress-security-scanner)
+SecRule REQUEST_HEADERS:User-Agent "@rx (?i)^(?:UserA|user-a)gent$|a(?:rachni|ppspider|cunetix)|Moz(?:illa/(?:6\.0|5\.(?:g|0 \(compatible; (?:Panoptic|AppScan;))|4\.0 \(Hydra\))|lila)|be(?:tabot|wica-security-scan)|\bBFAC\b|c(?:ommix|msmap)|D(?:etectify|otDotPwn)|d(?:irbuster|roopescan)|f(?:imap|(?:uzz fa|eroxbu)ster)|w(?:hatw(?:af|eb)|3af\.org|eb(?:bandit|shag)|fuzz|p(?:reco|sca)n|apiti)|g(?:obuster|raph(?:w00f|ql-cop))|h(?:avij|exometer)|j(?:brofuzz|o(?:rgee|omscan)|SQL)|l(?:ibwhisker|9(?:explore|tcpid))|m(?:asscan|orfeus)|n(?:e(?:ssus|t(?:lab360|(?:spar|tac)ker))|ikto|map|uclei|(?:-stal|oseypar)ker)|(?:openva|Kadimu)s|php2shell|s(?:ecurityagent|itelockspider|ql(?:map|ninja)|(?:ys|hort)scan|kipfish)|T(?:sunamiSecurityScanner|ruffleHog|InjA)|vega/|(?:ironwas|(?:SSTIM|tplm)a)p|qualysguard|xss(?:trike|er)|z(?:grab|meu)|Ghauri|WPProbe|LFI(?:Suite|map)|YesWeHack-Hunter" \
+    "id:913100,\
+    phase:1,\
+    block,\
+    capture,\
+    t:none,\
+    msg:'Found User-Agent associated with security scanner',\
+    logdata:'Matched Data: %{TX.0} found within %{MATCHED_VAR_NAME}: %{MATCHED_VAR}',\
+    tag:'application-multi',\
+    tag:'language-multi',\
+    tag:'platform-multi',\
+    tag:'attack-reputation-scanner',\
+    tag:'paranoia-level/1',\
+    tag:'OWASP_CRS',\
+    tag:'OWASP_CRS/SCANNER-DETECTION',\
+    tag:'capec/1000/118/224/541/310',\
+    ver:'OWASP_CRS/4.32.0',\
+    severity:'CRITICAL',\
+    setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"
+
+# ===== SQL injection =====
+# Original rule: https://github.com/coreruleset/coreruleset/blob/v4.32.0/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+# Example message (made up, not from a dataset): http_request: GET /item.php?id=1%20UNION%20SELECT%20user%20FROM%20users HTTP/1.1 from: 192.0.2.1 code: 200 user_agent: Mozilla/5.0
+SecRule REQUEST_COOKIES|REQUEST_COOKIES_NAMES|ARGS_NAMES|ARGS|XML:/*|XML://@* "@rx (?i)union.*?select.*?from" \
+    "id:942270,\
+    phase:2,\
+    block,\
+    capture,\
+    t:none,t:urlDecodeUni,\
+    msg:'Looking for basic sql injection. Common attack string for mysql, oracle and others',\
+    logdata:'Matched Data: %{TX.0} found within %{MATCHED_VAR_NAME}: %{MATCHED_VAR}',\
+    tag:'application-multi',\
+    tag:'language-multi',\
+    tag:'platform-multi',\
+    tag:'attack-sqli',\
+    tag:'paranoia-level/1',\
+    tag:'OWASP_CRS',\
+    tag:'OWASP_CRS/ATTACK-SQLI',\
+    tag:'capec/1000/152/248/66',\
+    ver:'OWASP_CRS/4.32.0',\
+    severity:'CRITICAL',\
+    setvar:'tx.sql_injection_score=+%{tx.critical_anomaly_score}',\
+    setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"

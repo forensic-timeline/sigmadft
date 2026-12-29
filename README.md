@@ -48,7 +48,8 @@ source. Only one example rule per source is in the repository
 `rules-anomaly/sigma/example-rule.yaml.example`,
 `rules-anomaly/sec/example-rule.conf.example`,
 `rules-anomaly/wazuh/v4/example-rule.xml.example`,
-`rules-anomaly/wazuh/v5/example-rule.yaml.example`, each naming the source it
+`rules-anomaly/wazuh/v5/example-rule.yaml.example`,
+`rules-anomaly/coreruleset/example-rule.conf.example`, each naming the source it
 comes from). The `.example` extension keeps them out of the detection; everything
 else in that folder is ignored by git.
 
@@ -82,6 +83,14 @@ rules (`*.yaml`, `*.yml`) of your own from the same folder. Fields available:
 `message`, `process.name`, and for web logs `url.*`, `http.request.method`,
 `http.request.referrer`, `http.response.status_code`, `user_agent.original` and
 `source.ip`. A rule that needs another field is skipped with a warning.
+
+Rule source `crs` (not part of `all`) reads the web attack rules of the
+[OWASP CRS](https://github.com/coreruleset/coreruleset/tree/v4.32.0/rules) (Apache
+License 2.0) from `rules-anomaly/coreruleset/`: the `*.conf` files and, in the same
+folder, the `*.data` files they name. Only paranoia level 1 is used, on web access log
+lines. There is no anomaly score: every rule that matches marks the line. Rules that
+need the request body, cookies, uploaded files or libinjection are skipped or see only
+the parts the log has.
 
 ```bash
 # Download only the chosen folders of the SigmaHQ repository
@@ -240,7 +249,7 @@ sigmadft -h
 |--------|----------|-------------|
 | `-i`, `--input_path` | Yes | Path to a Plaso CSV timeline. |
 | `-o`, `--output_path` | Yes | Output file. The format follows the extension: `.json` or `.csv`. |
-| `-s`, `--rule-source` | No | Rule source: `atlas` (default), `sigma`, `sec`, `wazuh`, or `all` (atlas, sigma and sec). See [Rule Sources](#rule-sources). |
+| `-s`, `--rule-source` | No | Rule source: `atlas` (default), `sigma`, `sec`, `wazuh`, `crs`, or `all` (atlas, sigma and sec). See [Rule Sources](#rule-sources). |
 | `-d`, `--decode` | No | Decode encoded payloads before matching. See [Payload Decoding](#payload-decoding). |
 | `-r`, `--rules` | No | Folder of the detection rules (with `atlas/` and `sigma/`). Default: `SIGMADFT_RULES`, else `rules-anomaly/`. |
 
@@ -271,6 +280,7 @@ source.
 | `atlas` (default) | `rules/atlas/rules/` | Native SigmaDFT format: `detection.keywords` (modifiers `re`, `all`), or several keyword groups `keywords_group_1`, `keywords_group_2`, ... combined by `condition` (`and`, `or`, `not`, parentheses), plus `high_level_event` (type, description template, extracted keys). | `type`, `description` and `keys` from `high_level_event`. |
 | `sigma` | `rules/sigma/` | Standard [Sigma](https://github.com/SigmaHQ/sigma-specification) rules, parsed with [pySigma](https://github.com/SigmaHQ/pySigma): field selections, modifiers (`contains`, `startswith`, `endswith`, `all`, `re`, `cidr`, `cased`, ...) and conditions (`and`, `or`, `not`, `1 of`, `all of`). | `type` = rule `title`, `description` = rule `description`, `category` = `logsource` category/service/product, generic `keys` chosen by the kind of log line (see below). |
 | `wazuh` | `rules-anomaly/wazuh/` | [Wazuh 4](https://documentation.wazuh.com/4.14/user-manual/ruleset/ruleset-xml-syntax/rules.html) XML and [Wazuh 5](https://documentation.wazuh.com/current/user-manual/data-analysis/rules.html) YAML rules | `type` and `description` from the rule description, `category` from its group, generic `keys` per log type; at most one Wazuh 4 rule per line |
+| `crs` | `rules-anomaly/coreruleset/` | [OWASP CRS](https://coreruleset.org/) SecLang rules (`*.conf`), paranoia level 1 | `type` = rule `msg`, `category` = its `attack-...` tag, level `high` (scanner rules `medium`), generic `keys` |
 | `all` | both | Atlas and Sigma rules in a single run. | Both of the above, merged into one timeline. |
 
 **How Sigma rules are matched.** A Plaso CSV row has no structured fields
