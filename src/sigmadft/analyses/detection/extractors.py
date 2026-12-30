@@ -603,29 +603,40 @@ class Utils:
     _SYSTEMD_UNIT_RE = re.compile(
         r'\[systemd\s+pid:\s*(\d+)\]\s+(Starting|Started|Finished|Stopping|Stopped) (?:(\S+) - )?(.+?)\.*$')
 
+    # systemd: "[systemd  pid: 1] phpsessionclean.service: Deactivated successfully."
+    _SYSTEMD_DEACTIVATED_RE = re.compile(
+        r'\[systemd\s+pid:\s*(\d+)\]\s+(\S+): (Deactivated) successfully\.')
+
+    @staticmethod
+    def _systemd_parts(evidence: str):
+        """(pid, action, unit name, unit description) of a systemd unit line; without a description the unit name"""
+        match = Utils._SYSTEMD_UNIT_RE.search(evidence)
+        if match:
+            return match.group(1), match.group(2), match.group(3) or "", match.group(4)
+        match = Utils._SYSTEMD_DEACTIVATED_RE.search(evidence)
+        if match:
+            return match.group(1), match.group(3), match.group(2), match.group(2)
+        return "", "", "", ""
+
     @staticmethod
     def extract_systemd_pid(low_level_event: LowLevelEvent) -> str:
         """Extract the systemd process id from [systemd  pid: ####]"""
-        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
-        return match.group(1) if match else ""
+        return Utils._systemd_parts(low_level_event.evidence)[0]
 
     @staticmethod
     def extract_systemd_action(low_level_event: LowLevelEvent) -> str:
-        """Extract the systemd action: Starting, Started, Finished, Stopping or Stopped"""
-        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
-        return match.group(2) if match else ""
+        """Extract the systemd action: Starting, Started, Finished, Stopping, Stopped or Deactivated"""
+        return Utils._systemd_parts(low_level_event.evidence)[1]
 
     @staticmethod
     def extract_systemd_unit_name(low_level_event: LowLevelEvent) -> str:
         """Extract the unit name (e.g. motd-news.service), only written by newer systemd"""
-        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
-        return (match.group(3) or "") if match else ""
+        return Utils._systemd_parts(low_level_event.evidence)[2]
 
     @staticmethod
     def extract_systemd_unit(low_level_event: LowLevelEvent) -> str:
         """Extract the unit description from "Starting [<unit> - ]<Description>..." and similar lines"""
-        match = Utils._SYSTEMD_UNIT_RE.search(low_level_event.evidence)
-        return match.group(4) if match else ""
+        return Utils._systemd_parts(low_level_event.evidence)[3]
 
     # Output of the Ubuntu motd-news script: "[50-motd-news  pid: N] <news line>"
     _MOTD_NEWS_RE = re.compile(r'\[50-motd-news\s+pid:\s*(\d+)\]\s*(.*?)\s*$')
@@ -1015,7 +1026,19 @@ class Utils:
 
     @staticmethod
     def extract_web_browser(low_level_event: LowLevelEvent) -> str:
-        """Extract the browser and its version from the user agent, e.g. HeadlessChrome/97.0.4692.71 (or WordPress/5.8.3)"""
+        """Extract the browser and its version from the user agent, e.g. HeadlessChrome/97.0.4692.71 (or WordPress/5.8.3).
+
+        Edge, Opera, Samsung Browser and the iPhone browsers also name Chrome or Safari, so they are looked for first;
+        Safari writes its version as Version/N.
+        """
+        user_agent = low_level_event.evidence.partition('user_agent: ')[2]
+        match = re.match(r'Mozilla/5\.0 \(.*?\b((?:Edg|EdgA|EdgiOS|OPR|SamsungBrowser|CriOS|FxiOS|GSA)/[\d.]+)', user_agent)
+        if match:
+            return match.group(1)
+        match = re.match(r'Mozilla/5\.0 \([^)]*\) AppleWebKit/[\d.]+ \([^)]*\) Version/([\d.]+) (?:Mobile/\w+ )?Safari/',
+                         user_agent)
+        if match:
+            return f"Safari/{match.group(1)}"
         match = re.search(r'user_agent: (?:Mozilla/5\.0 \(.*?\b(?=(?:Headless)?Chrome|Firefox))?'
                           r'((?:Headless)?Chrome|Firefox|WordPress)/([\d.]+)',
                           low_level_event.evidence)
