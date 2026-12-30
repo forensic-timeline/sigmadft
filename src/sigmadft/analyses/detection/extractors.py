@@ -676,14 +676,19 @@ class Utils:
     _SSHD_LISTEN_RE = re.compile(
         r'\[sshd\s+pid:\s*(\d+)\]\s+Server listening on (\S+) port (\d+)(?: rdomain (\S+?))?\.?$')
 
-    # systemd status line of ssh.service: "Starting OpenBSD Secure Shell server..." (older systemd)
+    # systemd status line of ssh.service: "Starting OpenBSD Secure Shell server..." (older systemd) or
+    # "Starting ssh.service - OpenBSD Secure Shell server..." (newer systemd)
     _SSH_SERVICE_RE = re.compile(
-        r'\[systemd\s+pid:\s*(\d+)\]\s+(Starting|Started|Stopping|Stopped) OpenBSD Secure Shell server\.')
+        r'\[systemd\s+pid:\s*(\d+)\]\s+(Starting|Started|Stopping|Stopped) (?:ssh\.service - )?OpenBSD Secure Shell server\.')
+
+    # OpenSSH sshd sigterm_handler(): "Received signal %d; terminating."
+    _SSHD_STOP_RE = re.compile(r'\[sshd\s+pid:\s*(\d+)\]\s+(Received signal \d+); terminating\.')
 
     @staticmethod
     def extract_ssh_server_process(low_level_event: LowLevelEvent) -> str:
         """Extract who wrote the SSH server line: sshd or systemd (ssh.service)"""
-        if Utils._SSHD_LISTEN_RE.search(low_level_event.evidence):
+        if (Utils._SSHD_LISTEN_RE.search(low_level_event.evidence)
+                or Utils._SSHD_STOP_RE.search(low_level_event.evidence)):
             return "sshd"
         if Utils._SSH_SERVICE_RE.search(low_level_event.evidence):
             return "systemd"
@@ -691,17 +696,20 @@ class Utils:
 
     @staticmethod
     def extract_ssh_server_action(low_level_event: LowLevelEvent) -> str:
-        """Extract the action: "Listening on <addr> port <port>" (sshd) or the systemd action"""
+        """Extract the action: "Listening on <addr> port <port>" or "Received signal 15" (sshd),
+        or the systemd action"""
         match = Utils._SSHD_LISTEN_RE.search(low_level_event.evidence)
         if match:
             return f"Listening on {match.group(2)} port {match.group(3)}"
-        match = Utils._SSH_SERVICE_RE.search(low_level_event.evidence)
+        match = (Utils._SSH_SERVICE_RE.search(low_level_event.evidence)
+                 or Utils._SSHD_STOP_RE.search(low_level_event.evidence))
         return match.group(2) if match else ""
 
     @staticmethod
     def extract_ssh_server_pid(low_level_event: LowLevelEvent) -> str:
         """Extract the process id of sshd or of systemd"""
         match = (Utils._SSHD_LISTEN_RE.search(low_level_event.evidence)
+                 or Utils._SSHD_STOP_RE.search(low_level_event.evidence)
                  or Utils._SSH_SERVICE_RE.search(low_level_event.evidence))
         return match.group(1) if match else ""
 
