@@ -1007,8 +1007,9 @@ class Utils:
 
     @staticmethod
     def extract_web_browser(low_level_event: LowLevelEvent) -> str:
-        """Extract the browser and its version from the user agent, e.g. HeadlessChrome/97.0.4692.71"""
-        match = re.search(r'user_agent: Mozilla/5\.0 \(.*?\b((?:Headless)?Chrome|Firefox)/([\d.]+)',
+        """Extract the browser and its version from the user agent, e.g. HeadlessChrome/97.0.4692.71 (or WordPress/5.8.3)"""
+        match = re.search(r'user_agent: (?:Mozilla/5\.0 \(.*?\b(?=(?:Headless)?Chrome|Firefox))?'
+                          r'((?:Headless)?Chrome|Firefox|WordPress)/([\d.]+)',
                           low_level_event.evidence)
         return f"{match.group(1)}/{match.group(2)}" if match else ""
 
