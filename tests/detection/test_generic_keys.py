@@ -81,6 +81,9 @@ class GenericSyslogExtractorTest(unittest.TestCase):
         self.check("kuncen [dbus-daemon  pid: 2234] [session uid=1000 pid=2234] Reloaded configuration",
                    "dbus-daemon", "2234", "[session uid=1000 pid=2234] Reloaded configuration")
 
+    def testBracketPid(self):
+        self.check("[postfix/qmgr] [2381]: 3F2A41C0E5: removed", "postfix/qmgr", "2381", "3F2A41C0E5: removed")
+
     def testKernel(self):
         self.check("[kernel] [69551.694350] systemd[1]: Detected architecture x86-64.",
                    "systemd", "1", "Detected architecture x86-64.")

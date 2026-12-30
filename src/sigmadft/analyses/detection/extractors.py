@@ -1025,12 +1025,15 @@ class Utils:
     # Plaso syslog / journal: "[process  pid: N] message" (journal lines start with the host name);
     # kernel log: "[kernel] [uptime] process[N]: message" or "[kernel] [uptime] message".
     _SYSLOG_LINE_RE = re.compile(r'\[([^\]\s]+)\s+pid:\s*(\d+)\]\s+(.*)$', re.DOTALL)
+    # "[process] [N]: message", syslog lines whose process id Plaso leaves in the message
+    _SYSLOG_BRACKET_RE = re.compile(r'^\[([^\]\s]+)\]\s+\[(\d+)\]:\s+(.*)$', re.DOTALL)
     _KERNEL_LINE_RE = re.compile(
         r'\[kernel\]\s+(?:\[\s*[\d.]+\]\s+)?(?:([^\s\[\]:]+)\[(\d+)\]:\s+)?(.*)$', re.DOTALL)
 
     @staticmethod
     def _syslog_parts(evidence: str):
-        match = Utils._SYSLOG_LINE_RE.search(evidence)
+        match = (Utils._SYSLOG_BRACKET_RE.search(evidence)
+                 or Utils._SYSLOG_LINE_RE.search(evidence))
         if match:
             return match.group(1), match.group(2), match.group(3)
         match = Utils._KERNEL_LINE_RE.search(evidence)
