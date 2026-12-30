@@ -11,7 +11,10 @@ Logic follows reconsgat's process/log_decoder.py
    several methods (URL, hex, base64, base64+decompress, ROT13, single-byte
    XOR). Unlike reconsgat, no user-agent condition is required.
 
-Every decoded candidate is scored by the number of distinct shell command
+Decoded candidates with broken or control characters are dropped: they come from
+values that only look encoded (e.g. ``?ver=<md5>`` read as base64).
+
+Every remaining candidate is scored by the number of distinct shell command
 keywords it contains; the best candidate is kept only if its score > 0 and is
 appended to the message as ``original [DECODED: text]`` (the original text is
 never replaced). Lines with nothing decodable are returned unchanged.
@@ -46,8 +49,15 @@ COMMAND_KEYWORDS = [
 # A keyword matches only when not glued to [a-z0-9] on either side
 _KEYWORD_PATTERNS = [
     re.compile(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])")
-    for k in dict.fromkeys(COMMAND_KEYWORDS)
+    for k in dict.fromkeys(COMMAND_KEYWORDS) if k != "w"
 ]
+# "w" is a common single letter, so it counts only where a command starts: at the
+# beginning of the text or after ; & || ` ( or a new line, e.g. ``["w"]``, ``id; w``,
+# ``system("w")``. Case-sensitive, like the command itself.
+_W_COMMAND_RE = re.compile(r"""(?:^|[;&`\n]|\|\||\(\s*["']?)\s*w(?=$|[\s;&|`)"'])""")
+# Control characters (except tab and line breaks) and the replacement character
+# of bytes that are not valid UTF-8
+_UNREADABLE_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]")
 
 _XOR_MARKERS = ("<?php", "eval(", "system", "exec")
 _PHP_B64_RE = re.compile(
@@ -58,16 +68,22 @@ _QUERY_PARAM_RE = re.compile(r"[?&]([^=\s]+)=([^&\s]+)")
 _HEX_RE = re.compile(r"[0-9a-fA-F]+")
 
 
+def is_readable(text: str) -> bool:
+    """True if text has no control or broken characters."""
+    return _UNREADABLE_RE.search(text) is None
+
+
 def keyword_score(text: str) -> int:
     """Number of distinct command keywords in text (JSON lists are joined)."""
-    lowered = text.lower()
     try:
-        parsed = json.loads(lowered)
+        parsed = json.loads(text)
         if isinstance(parsed, list):
-            lowered = " ".join(str(item) for item in parsed)
+            text = " ".join(str(item) for item in parsed)
     except ValueError:
         pass
-    return sum(1 for pattern in _KEYWORD_PATTERNS if pattern.search(lowered))
+    lowered = text.lower()
+    score = sum(1 for pattern in _KEYWORD_PATTERNS if pattern.search(lowered))
+    return score + (1 if _W_COMMAND_RE.search(text) else 0)
 
 
 def _b64_bytes(value: str) -> Optional[bytes]:
@@ -125,8 +141,8 @@ def decode_candidates(value: str) -> List[Tuple[str, str]]:
 
 
 def choose_best(candidates: List[Tuple[str, str]]) -> Optional[str]:
-    """Best candidate text by keyword score, or None if no candidate scores > 0."""
-    scored = [(keyword_score(text), text) for _, text in candidates]
+    """Best readable candidate by keyword score, or None if no candidate scores > 0."""
+    scored = [(keyword_score(text), text) for _, text in candidates if is_readable(text)]
     if not scored:
         return None
     # Highest score first, shorter text first on a tie (stable sort)
@@ -153,7 +169,7 @@ def _decode_php(message: str) -> Optional[str]:
         raw = _b64_bytes(encoded)
         if raw:
             text = _text(raw)
-            return text if keyword_score(text) > 0 else None
+            return text if is_readable(text) and keyword_score(text) > 0 else None
     return None
 
 
