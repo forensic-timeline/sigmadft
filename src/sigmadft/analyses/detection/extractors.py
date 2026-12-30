@@ -577,24 +577,35 @@ class Utils:
 
     # Plaso cron syslog line: "Cron ran: COMMAND for user: USER pid: PID"
     _CRON_RAN_RE = re.compile(r'Cron ran: (.*) for user: (\S+) pid: (\d+)', re.DOTALL)
+    # the line of cron itself: "[CRON  pid: 1749] (root) CMD (cd / && run-parts ...)"
+    _CRON_CMD_RE = re.compile(r'\[CRON\s+pid: (?P<pid>\d+)\] \((?P<user>\S+)\) CMD \((?P<command>.*)\)', re.DOTALL)
+
+    @staticmethod
+    def _cron_job(low_level_event: LowLevelEvent):
+        """(command, user, pid) of a cron job, or None"""
+        match = Utils._CRON_RAN_RE.search(low_level_event.evidence)
+        if match:
+            return match.groups()
+        match = Utils._CRON_CMD_RE.search(low_level_event.evidence)
+        return match.group('command', 'user', 'pid') if match else None
 
     @staticmethod
     def extract_cron_ran_command(low_level_event: LowLevelEvent) -> str:
         """Extract the command run by cron (Plaso "Cron ran:" line)"""
-        match = Utils._CRON_RAN_RE.search(low_level_event.evidence)
-        return match.group(1).strip() if match else ""
+        job = Utils._cron_job(low_level_event)
+        return job[0].strip() if job else ""
 
     @staticmethod
     def extract_cron_ran_user(low_level_event: LowLevelEvent) -> str:
         """Extract the user the cron job ran as (Plaso "Cron ran:" line)"""
-        match = Utils._CRON_RAN_RE.search(low_level_event.evidence)
-        return match.group(2) if match else ""
+        job = Utils._cron_job(low_level_event)
+        return job[1] if job else ""
 
     @staticmethod
     def extract_cron_ran_pid(low_level_event: LowLevelEvent) -> str:
         """Extract the process id of the cron job (Plaso "Cron ran:" line)"""
-        match = Utils._CRON_RAN_RE.search(low_level_event.evidence)
-        return match.group(3) if match else ""
+        job = Utils._cron_job(low_level_event)
+        return job[2] if job else ""
 
     # systemd unit status line: "[systemd  pid: 1] Starting <Description>...",
     # "... Started <Description>." or, in newer systemd,
@@ -905,11 +916,18 @@ class Utils:
     _NETWORKD_RE = re.compile(
         r'\[(systemd-networkd|systemd-hostnamed)\s+pid:\s*(\d+)\]\s+(?:(\S+): )?'
         r'(Enumeration completed|Configured|Gained IPv6LL|IPv6 successfully enabled'
-        r'|DHCPv4 address (\S+?)/(\d+)(?: via (\S+))?|Changed host name to \'([^\']*)\')')
+        r'|DHCPv4 address (\S+?)/(\d+)(?: via (\S+))?|Changed host name to \'([^\']*)\''
+        r'|Link UP|Link DOWN|Gained carrier|Lost carrier|DHCPv[46] lease lost|Configuring with \S+)')
+
+    # kernel driver of the network card: "[kernel] e1000e 0000:02:00.0 ens160: NIC Link is Down"
+    _NIC_LINK_RE = re.compile(r'\[(kernel)\] (?:\[\s*\d+\.\d+\] )?e1000e \S+ (\S+): (NIC Link is (?:Up|Down))')
 
     @staticmethod
     def extract_networkd_process(low_level_event: LowLevelEvent) -> str:
         """Extract the daemon: systemd-networkd or systemd-hostnamed"""
+        nic = Utils._NIC_LINK_RE.search(low_level_event.evidence)
+        if nic:
+            return nic.group(1)
         match = Utils._NETWORKD_RE.search(low_level_event.evidence)
         return match.group(1) if match else ""
 
@@ -922,12 +940,18 @@ class Utils:
     @staticmethod
     def extract_networkd_interface(low_level_event: LowLevelEvent) -> str:
         """Extract the network interface, e.g. ens3 (empty for messages about all links)"""
+        nic = Utils._NIC_LINK_RE.search(low_level_event.evidence)
+        if nic:
+            return nic.group(2)
         match = Utils._NETWORKD_RE.search(low_level_event.evidence)
         return (match.group(3) or "") if match else ""
 
     @staticmethod
     def extract_networkd_event(low_level_event: LowLevelEvent) -> str:
         """Extract the event: Enumeration completed, Configured, DHCPv4 address, Gained IPv6LL, IPv6 enabled, Host name changed"""
+        nic = Utils._NIC_LINK_RE.search(low_level_event.evidence)
+        if nic:
+            return nic.group(3)
         match = Utils._NETWORKD_RE.search(low_level_event.evidence)
         if not match:
             return ""
